@@ -103,18 +103,35 @@ private fun NeoLifeAppRoot() {
     val cachedTheme by localPrefs.themeModeFlow.collectAsStateWithLifecycle(initialValue = ThemeMode.GRAPHITE.name)
     val cachedDensity by localPrefs.uiDensityFlow.collectAsStateWithLifecycle(initialValue = UiDensity.COMFORTABLE.name)
 
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    var skipAutoSignIn by remember { mutableStateOf(false) }
+    var currentUser by remember {
+        mutableStateOf(runCatching { Firebase.auth.currentUser }.getOrNull())
+    }
     DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
+        val authInstance = runCatching { Firebase.auth }.getOrNull()
+        if (authInstance == null) {
+            onDispose { }
+        } else {
+            val listener = FirebaseAuth.AuthStateListener { auth ->
+                currentUser = auth.currentUser
+                if (auth.currentUser != null) {
+                    skipAutoSignIn = false
+                }
+            }
+            authInstance.addAuthStateListener(listener)
+            onDispose { authInstance.removeAuthStateListener(listener) }
         }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
     if (currentUser == null) {
         NeoLifeTheme(themeModeName = cachedTheme, uiDensityName = cachedDensity) {
-            AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+            AuthScreen(
+                skipAutoSignIn = skipAutoSignIn,
+                onAuthSuccess = {
+                    skipAutoSignIn = false
+                    currentUser = runCatching { Firebase.auth.currentUser }.getOrNull()
+                }
+            )
         }
     } else {
         val user = currentUser!!
@@ -140,7 +157,8 @@ private fun NeoLifeAppRoot() {
             NeoLifeAuthenticatedShell(
                 viewModel = viewModel,
                 fallbackTheme = cachedTheme,
-                fallbackDensity = cachedDensity
+                fallbackDensity = cachedDensity,
+                onSignedOut = { skipAutoSignIn = true }
             )
         }
     }
@@ -150,7 +168,8 @@ private fun NeoLifeAppRoot() {
 private fun NeoLifeAuthenticatedShell(
     viewModel: NeoLifeViewModel,
     fallbackTheme: String,
-    fallbackDensity: String
+    fallbackDensity: String,
+    onSignedOut: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -381,6 +400,7 @@ private fun NeoLifeAuthenticatedShell(
                                             onClearAiChat = viewModel::clearAiChat,
                                             onReopenOnboarding = viewModel::reopenOnboarding,
                                             onSignOut = {
+                                                onSignedOut()
                                                 signOutUser(credentialManager, scope)
                                             }
                                         )

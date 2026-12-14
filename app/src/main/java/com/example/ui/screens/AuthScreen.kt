@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,6 +20,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -51,27 +54,42 @@ import com.example.auth.onGoogleSignInClicked
 import com.example.ui.components.NeoBackgroundBox
 import com.example.ui.components.NeoGlassCard
 import com.example.ui.theme.LocalNeoColors
+import kotlinx.coroutines.Job
 
 @Composable
 fun AuthScreen(
-    onAuthSuccess: () -> Unit
+    onAuthSuccess: () -> Unit,
+    skipAutoSignIn: Boolean = false
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val neo = LocalNeoColors.current
 
+    var isCheckingSession by remember(skipAutoSignIn) { mutableStateOf(!skipAutoSignIn) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var infoMessage by remember { mutableStateOf<String?>(null) }
+    var autoSignInJob by remember { mutableStateOf<Job?>(null) }
 
-    LaunchedEffect(Unit) {
-        attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = onAuthSuccess,
-            onUnauthenticated = { /* Show interactive sign-in screen */ },
-            scope = scope
-        )
+    LaunchedEffect(skipAutoSignIn) {
+        if (!skipAutoSignIn) {
+            isCheckingSession = true
+            autoSignInJob = attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = {
+                    isCheckingSession = false
+                    onAuthSuccess()
+                },
+                onUnauthenticated = {
+                    isCheckingSession = false
+                },
+                scope = scope
+            )
+        } else {
+            isCheckingSession = false
+        }
     }
 
     NeoBackgroundBox(modifier = Modifier.fillMaxSize()) {
@@ -142,24 +160,68 @@ fun AuthScreen(
                 }
 
                 if (errorMessage != null) {
-                    Box(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
                             .background(neo.dangerContainer)
                             .padding(14.dp)
+                            .testTag("auth_error_banner"),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.Top
                     ) {
+                        Icon(
+                            imageVector = Icons.Filled.ErrorOutline,
+                            contentDescription = "Ошибка входа",
+                            tint = neo.danger,
+                            modifier = Modifier.size(20.dp)
+                        )
                         Text(
                             text = errorMessage!!,
                             style = MaterialTheme.typography.bodySmall,
                             color = neo.danger
                         )
                     }
+                } else if (infoMessage != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+                            .padding(14.dp)
+                            .testTag("auth_info_banner"),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Info,
+                            contentDescription = "Статус входа",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = infoMessage!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else if (isCheckingSession) {
+                    Text(
+                        text = "Проверка сохранённой сессии Google...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
 
                 Button(
                     onClick = {
+                        autoSignInJob?.cancel()
+                        autoSignInJob = null
+                        isCheckingSession = false
                         errorMessage = null
+                        infoMessage = null
                         isLoading = true
                         onGoogleSignInClicked(
                             context = context,
@@ -175,6 +237,7 @@ fun AuthScreen(
                             scope = scope,
                             onAuthCancelled = {
                                 isLoading = false
+                                infoMessage = "Вход через Google отменён. Нажмите кнопку ещё раз, чтобы выбрать аккаунт."
                             }
                         )
                     },
@@ -196,7 +259,7 @@ fun AuthScreen(
                             strokeWidth = 2.5.dp
                         )
                         Spacer(modifier = Modifier.width(12.dp))
-                        Text("Вход в систему...", style = MaterialTheme.typography.labelLarge)
+                        Text("Вход через Google...", style = MaterialTheme.typography.labelLarge)
                     } else {
                         Text(
                             text = "Войти через Google",
@@ -215,7 +278,7 @@ private fun FeatureRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     text: String
 ) {
-    androidx.compose.foundation.layout.Row(
+    Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
