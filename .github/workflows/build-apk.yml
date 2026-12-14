@@ -8,6 +8,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -26,67 +30,14 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Ensure Android SDK licenses accepted
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          fi
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-
-      - name: Restore Firebase google-services.json
-        env:
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
-          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
-        run: |
-          set +x
-          set -euo pipefail
-
-          if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n' | base64 --decode > app/google-services.json
-            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
-          elif [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
-            TRIMMED="$(printf '%s' "$GOOGLE_SERVICES_JSON" | sed -e 's/^[[:space:]]*//')"
-            if [[ "$TRIMMED" == \{* ]]; then
-              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-              echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret (raw JSON)."
-            else
-              printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r\n' | base64 --decode > app/google-services.json
-              echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret (base64)."
-            fi
-          fi
-
-          if [ ! -s app/google-services.json ]; then
-            echo "::error::Missing app/google-services.json. Add secret GOOGLE_SERVICES_JSON (raw JSON or base64) or GOOGLE_SERVICES_JSON_BASE64 in GitHub Settings -> Secrets and variables -> Actions, or place the Firebase config at app/google-services.json for package com.aistudio.neolife.kzvqmx."
-            exit 1
-          fi
-
-          python3 - <<'PY'
-          import json, sys
-
-          try:
-              with open("app/google-services.json", "r", encoding="utf-8") as f:
-                  data = json.load(f)
-          except Exception as exc:
-              print(f"::error::app/google-services.json is not valid JSON: {exc}")
-              sys.exit(1)
-
-          expected_pkg = "com.aistudio.neolife.kzvqmx"
-          clients = data.get("client", [])
-          matched = None
-          for client in clients:
-              pkg = client.get("client_info", {}).get("android_client_info", {}).get("package_name")
-              if pkg == expected_pkg:
-                  matched = client
-                  break
-
-          if matched is None:
-              print(f"::error::app/google-services.json does not contain package '{expected_pkg}'. Download the matching config from Firebase Console.")
-              sys.exit(1)
-
-          oauth_clients = matched.get("oauth_client", [])
-          has_web_client = any(c.get("client_type") == 3 and c.get("client_id") for c in oauth_clients)
-          if not has_web_client:
-              print("::error::app/google-services.json is missing a Web OAuth client (client_type == 3). Enable Google Sign-In in Firebase Console -> Authentication -> Sign-in method and re-download google-services.json so default_web_client_id is generated.")
-              sys.exit(1)
-
-          print("Verified app/google-services.json for package com.aistudio.neolife.kzvqmx (Web OAuth client present).")
-          PY
 
       - name: Prepare debug.keystore
         env:
@@ -96,10 +47,23 @@ jobs:
           set -euo pipefail
 
           if [ -n "${DEBUG_KEYSTORE_BASE64:-}" ]; then
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > debug.keystore
+            python3 - <<'PY'
+          import base64, os, re
+          raw = re.sub(r"\s+", "", os.environ["DEBUG_KEYSTORE_BASE64"])
+          raw += "=" * (-len(raw) % 4)
+          with open("debug.keystore", "wb") as f:
+              f.write(base64.b64decode(raw))
+          PY
             echo "Restored debug.keystore from DEBUG_KEYSTORE_BASE64 secret."
           elif [ -s debug.keystore.base64 ]; then
-            tr -d '\r\n' < debug.keystore.base64 | base64 --decode > debug.keystore
+            python3 - <<'PY'
+          import base64, re
+          with open("debug.keystore.base64", "r", encoding="utf-8") as src:
+              raw = re.sub(r"\s+", "", src.read())
+          raw += "=" * (-len(raw) % 4)
+          with open("debug.keystore", "wb") as dst:
+              dst.write(base64.b64decode(raw))
+          PY
             echo "Restored debug.keystore from repository debug.keystore.base64."
           elif [ ! -s debug.keystore ]; then
             keytool -genkeypair -v \
@@ -111,10 +75,148 @@ jobs:
               -keysize 2048 \
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
-            echo "::warning::Generated a new ephemeral debug.keystore. Add its SHA-1 fingerprint to Firebase Console if Google Sign-In fails on this APK."
+            echo "::warning::Generated a temporary debug.keystore. Add its SHA-1 fingerprint to Firebase Console for Google Sign-In to work on this APK."
           else
             echo "Using existing debug.keystore."
           fi
+
+      - name: Restore and validate Firebase google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          set +x
+          set -euo pipefail
+
+          python3 - <<'PY'
+          import base64, json, os, re, subprocess, sys
+
+          EXPECTED_PACKAGE = "com.aistudio.neolife.kzvqmx"
+          TARGET_PATH = "app/google-services.json"
+
+          def write_summary(markdown: str) -> None:
+              summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+              if summary_path:
+                  with open(summary_path, "a", encoding="utf-8") as sf:
+                      sf.write(markdown + "\n")
+
+          def decode_secret(value: str, source_name: str) -> bytes:
+              cleaned = value.lstrip("\ufeff").strip()
+              if cleaned.startswith("{"):
+                  return cleaned.encode("utf-8")
+              compact = re.sub(r"\s+", "", cleaned)
+              compact += "=" * (-len(compact) % 4)
+              for decoder in (base64.b64decode, base64.urlsafe_b64decode):
+                  try:
+                      decoded = decoder(compact)
+                      if decoded.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"{"):
+                          return decoded
+                  except Exception:
+                      pass
+              print(f"::error::Secret {source_name} is neither valid JSON nor valid base64-encoded JSON.")
+              sys.exit(1)
+
+          secret_b64 = os.environ.get("GOOGLE_SERVICES_JSON_BASE64", "")
+          secret_raw = os.environ.get("GOOGLE_SERVICES_JSON", "")
+
+          if secret_b64.strip():
+              payload = decode_secret(secret_b64, "GOOGLE_SERVICES_JSON_BASE64")
+              os.makedirs(os.path.dirname(TARGET_PATH), exist_ok=True)
+              with open(TARGET_PATH, "wb") as f:
+                  f.write(payload)
+              print("Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret.")
+          elif secret_raw.strip():
+              payload = decode_secret(secret_raw, "GOOGLE_SERVICES_JSON")
+              os.makedirs(os.path.dirname(TARGET_PATH), exist_ok=True)
+              with open(TARGET_PATH, "wb") as f:
+                  f.write(payload)
+              print("Restored app/google-services.json from GOOGLE_SERVICES_JSON secret.")
+          elif os.path.isfile(TARGET_PATH) and os.path.getsize(TARGET_PATH) > 0:
+              print("Using existing app/google-services.json from workspace.")
+          else:
+              msg = (
+                  "Missing app/google-services.json. "
+                  "Configure GitHub Actions secret GOOGLE_SERVICES_JSON (raw JSON or base64) "
+                  "or GOOGLE_SERVICES_JSON_BASE64 in Settings -> Secrets and variables -> Actions "
+                  f"(for Android package '{EXPECTED_PACKAGE}')."
+              )
+              print(f"::error::{msg}")
+              write_summary(
+                  "### Firebase configuration missing (`app/google-services.json`)\n\n"
+                  "Google Services Plugin requires a real `google-services.json` file to generate `R.string.default_web_client_id` for Google Sign-In.\n\n"
+                  "1. Open **Firebase Console** -> **Project Settings** -> **Your apps** -> Android app **`com.aistudio.neolife.kzvqmx`**.\n"
+                  "2. Ensure **Authentication -> Sign-in method -> Google** is enabled and download **`google-services.json`**.\n"
+                  "3. In GitHub open **Settings -> Secrets and variables -> Actions -> New repository secret**.\n"
+                  "4. Create secret **`GOOGLE_SERVICES_JSON`** and paste the contents of `google-services.json` (raw JSON or base64; `GOOGLE_SERVICES_JSON_BASE64` is also supported).\n"
+                  "5. Re-run this workflow (note: GitHub does not expose repository secrets to pull requests from forks)."
+              )
+              sys.exit(1)
+
+          try:
+              with open(TARGET_PATH, "r", encoding="utf-8-sig") as f:
+                  data = json.load(f)
+          except Exception as exc:
+              print(f"::error::app/google-services.json is not valid JSON: {exc}")
+              sys.exit(1)
+
+          if not data.get("project_info", {}).get("project_id"):
+              print("::error::app/google-services.json is missing project_info.project_id.")
+              sys.exit(1)
+
+          clients = data.get("client", [])
+          matched = next(
+              (
+                  c for c in clients
+                  if c.get("client_info", {}).get("android_client_info", {}).get("package_name") == EXPECTED_PACKAGE
+              ),
+              None,
+          )
+          if matched is None:
+              print(
+                  f"::error::app/google-services.json does not contain Android package '{EXPECTED_PACKAGE}'. "
+                  "Download the matching configuration from Firebase Console."
+              )
+              sys.exit(1)
+
+          oauth_clients = matched.get("oauth_client", [])
+          has_web_client = any(c.get("client_type") == 3 and c.get("client_id") for c in oauth_clients)
+          if not has_web_client:
+              print(
+                  "::error::app/google-services.json is missing a Web OAuth client (client_type == 3). "
+                  "Enable Google Sign-In in Firebase Console -> Authentication -> Sign-in method and re-download google-services.json."
+              )
+              sys.exit(1)
+
+          # Cross-check debug.keystore SHA-1 against registered Android OAuth clients (non-blocking warning)
+          if os.path.isfile("debug.keystore"):
+              try:
+                  kt_out = subprocess.check_output(
+                      [
+                          "keytool", "-list", "-v",
+                          "-keystore", "debug.keystore",
+                          "-storepass", "android",
+                          "-alias", "androiddebugkey",
+                      ],
+                      text=True,
+                      stderr=subprocess.STDOUT,
+                  )
+                  sha1_line = next((l for l in kt_out.splitlines() if "SHA1:" in l), "")
+                  sha1_hex = sha1_line.split("SHA1:", 1)[1].strip().replace(":", "").lower() if sha1_line else ""
+                  registered_hashes = {
+                      c.get("android_info", {}).get("certificate_hash", "").lower()
+                      for c in oauth_clients
+                      if c.get("client_type") == 1
+                  }
+                  if sha1_hex and sha1_hex not in registered_hashes:
+                      print(
+                          "::warning::debug.keystore SHA-1 does not match any Android OAuth client in app/google-services.json. "
+                          "APK will build, but Google Sign-In requires adding the keystore SHA-1 in Firebase Console and re-downloading google-services.json."
+                      )
+              except Exception:
+                  pass
+
+          print(f"Verified app/google-services.json for package {EXPECTED_PACKAGE} (Web OAuth client present).")
+          PY
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
@@ -122,12 +224,16 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew --no-daemon assembleDebug
 
-      - name: Verify APK output
+      - name: Verify APK and Firebase resource generation
         run: |
           set -euo pipefail
           APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
           if [ ! -f "$APK_PATH" ]; then
             echo "::error::Expected APK not found at $APK_PATH"
+            exit 1
+          fi
+          if ! grep -q 'name="default_web_client_id"' app/build/generated/res/processDebugGoogleServices/values/values.xml; then
+            echo "::error::default_web_client_id was not generated by Google Services Plugin."
             exit 1
           fi
           ls -lh "$APK_PATH"
