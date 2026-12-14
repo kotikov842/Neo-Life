@@ -1,0 +1,204 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Personal profile, theme, AI privacy consent, and notification preferences for a NEO LIFE user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID matching document ID" },
+        "displayName": { "type": "string", "description": "User display name" },
+        "gradeOrRole": { "type": "string", "description": "School grade or personal role" },
+        "avatarUri": { "type": "string", "description": "Photo Picker URI or Google avatar URL" },
+        "onboardingCompleted": { "type": "boolean", "description": "Whether 7-step onboarding finished" },
+        "preferredCategories": { "type": "array", "description": "Selected task categories" },
+        "aiDataConsent": { "type": "boolean", "description": "User permission for NEO AI to read NEO LIFE data" },
+        "aiStyle": { "type": "string", "enum": ["BALANCED", "CONCISE", "DETAILED"] },
+        "themeMode": { "type": "string", "enum": ["GRAPHITE", "AMOLED", "LIGHT"] },
+        "uiDensity": { "type": "string", "enum": ["COMFORTABLE", "COMPACT"] },
+        "notifyLessons": { "type": "boolean" },
+        "notifyHomework": { "type": "boolean" },
+        "notifyDeadlines": { "type": "boolean" },
+        "notifyEvents": { "type": "boolean" },
+        "notifyHabits": { "type": "boolean" },
+        "notifyTasks": { "type": "boolean" },
+        "reminderLeadMinutes": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" }
+      },
+      "required": [
+        "userId", "displayName", "gradeOrRole", "avatarUri", "onboardingCompleted",
+        "preferredCategories", "aiDataConsent", "aiStyle", "themeMode", "uiDensity",
+        "notifyLessons", "notifyHomework", "notifyDeadlines", "notifyEvents",
+        "notifyHabits", "notifyTasks", "reminderLeadMinutes", "createdAt", "updatedAt"
+      ]
+    },
+    "Lesson": {
+      "title": "Lesson",
+      "description": "Weekly school timetable lesson entry.",
+      "type": "object",
+      "properties": {
+        "subject": { "type": "string" },
+        "dayOfWeek": { "type": "integer", "description": "1 (Mon) to 7 (Sun)" },
+        "startMinutes": { "type": "integer" },
+        "endMinutes": { "type": "integer" },
+        "room": { "type": "string" },
+        "teacher": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVE", "CANCELLED"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" }
+      },
+      "required": ["subject", "dayOfWeek", "startMinutes", "endMinutes", "room", "teacher", "status", "createdAt", "updatedAt"]
+    },
+    "HomeworkItem": {
+      "title": "HomeworkItem",
+      "description": "School homework assignment with subject and deadline.",
+      "type": "object",
+      "properties": {
+        "subject": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "dueEpochMillis": { "type": "integer" },
+        "completed": { "type": "boolean" },
+        "reminderEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" }
+      },
+      "required": ["subject", "title", "description", "dueEpochMillis", "completed", "reminderEnabled", "createdAt", "updatedAt"]
+    },
+    "GradeItem": {
+      "title": "GradeItem",
+      "description": "Academic grade entry for GPA calculation and performance history.",
+      "type": "object",
+      "properties": {
+        "subject": { "type": "string" },
+        "score": { "type": "number" },
+        "maxScore": { "type": "number" },
+        "weight": { "type": "number" },
+        "note": { "type": "string" },
+        "dateEpochMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" }
+      },
+      "required": ["subject", "score", "maxScore", "weight", "note", "dateEpochMillis", "createdAt", "updatedAt"]
+    },
+    "TaskItem": {
+      "title": "TaskItem",
+      "description": "Personal or study task with category, priority, recurrence, and status.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string", "enum": ["STUDY", "PERSONAL", "PROJECTS", "HEALTH", "OTHER"] },
+        "priority": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH"] },
+        "status": { "type": "string", "enum": ["TODO", "IN_PROGRESS", "DONE"] },
+        "dueEpochMillis": { "type": "integer" },
+        "reminderEnabled": { "type": "boolean" },
+        "recurrence": { "type": "string", "enum": ["NONE", "DAILY", "WEEKDAYS", "WEEKLY"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" }
+      },
+      "required": ["title", "description", "category", "priority", "status", "dueEpochMillis", "reminderEnabled", "recurrence", "createdAt", "updatedAt"]
+    },
+    "HabitItem": {
+      "title": "HabitItem",
+      "description": "Habit tracker entry with daily completion dates and streaks.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "targetDaysPerWeek": { "type": "integer" },
+        "reminderMinutes": { "type": "integer" },
+        "completedDates": { "type": "array" },
+        "currentStreak": { "type": "integer" },
+        "bestStreak": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" }
+      },
+      "required": ["title", "targetDaysPerWeek", "reminderMinutes", "completedDates", "currentStreak", "bestStreak", "createdAt", "updatedAt"]
+    },
+    "NoteItem": {
+      "title": "NoteItem",
+      "description": "Note with optional checklist lines, color tag, category, and pin state.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "category": { "type": "string" },
+        "colorTag": { "type": "string", "enum": ["EMERALD", "MINT", "AMBER", "CORAL", "SLATE", "CYAN"] },
+        "pinned": { "type": "boolean" },
+        "checklistLines": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" }
+      },
+      "required": ["title", "content", "category", "colorTag", "pinned", "checklistLines", "createdAt", "updatedAt"]
+    },
+    "GoalItem": {
+      "title": "GoalItem",
+      "description": "Long-term goal divided into milestones/subtasks.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string", "enum": ["STUDY", "PERSONAL", "PROJECTS", "HEALTH", "OTHER"] },
+        "targetDateEpochMillis": { "type": "integer" },
+        "milestoneLines": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" }
+      },
+      "required": ["title", "description", "category", "targetDateEpochMillis", "milestoneLines", "createdAt", "updatedAt"]
+    },
+    "CalendarEventItem": {
+      "title": "CalendarEventItem",
+      "description": "Personal calendar event or schedule block.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "startEpochMillis": { "type": "integer" },
+        "endEpochMillis": { "type": "integer" },
+        "category": { "type": "string", "enum": ["STUDY", "PERSONAL", "PROJECTS", "HEALTH", "OTHER"] },
+        "reminderEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" }
+      },
+      "required": ["title", "description", "startEpochMillis", "endEpochMillis", "category", "reminderEnabled", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Per-user profile and settings document"
+    },
+    "/users/{userId}/lessons/{lessonId}": {
+      "schema": { "$ref": "#/entities/Lesson" },
+      "description": "User school lessons timetable"
+    },
+    "/users/{userId}/homework/{homeworkId}": {
+      "schema": { "$ref": "#/entities/HomeworkItem" },
+      "description": "User school homework items"
+    },
+    "/users/{userId}/grades/{gradeId}": {
+      "schema": { "$ref": "#/entities/GradeItem" },
+      "description": "User school grades history"
+    },
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/TaskItem" },
+      "description": "User tasks across categories"
+    },
+    "/users/{userId}/habits/{habitId}": {
+      "schema": { "$ref": "#/entities/HabitItem" },
+      "description": "User habits and streaks"
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/NoteItem" },
+      "description": "User notes and checklists"
+    },
+    "/users/{userId}/goals/{goalId}": {
+      "schema": { "$ref": "#/entities/GoalItem" },
+      "description": "User long-term goals and milestones"
+    },
+    "/users/{userId}/events/{eventId}": {
+      "schema": { "$ref": "#/entities/CalendarEventItem" },
+      "description": "User calendar events and plans"
+    }
+  }
+}

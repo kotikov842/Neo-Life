@@ -1,0 +1,318 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny all access by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL PRIMITIVES ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidCategory(cat) {
+      return cat in ['STUDY', 'PERSONAL', 'PROJECTS', 'HEALTH', 'OTHER'];
+    }
+
+    function isValidPriority(p) {
+      return p in ['LOW', 'MEDIUM', 'HIGH'];
+    }
+
+    function isValidTaskStatus(s) {
+      return s in ['TODO', 'IN_PROGRESS', 'DONE'];
+    }
+
+    function isValidRecurrence(r) {
+      return r in ['NONE', 'DAILY', 'WEEKDAYS', 'WEEKLY'];
+    }
+
+    function isValidColorTag(c) {
+      return c in ['EMERALD', 'MINT', 'AMBER', 'CORAL', 'SLATE', 'CYAN'];
+    }
+
+    function isValidTimestampBound(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // --- ENTITY VALIDATION BLUEPRINTS ---
+
+    function isValidUserProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.displayName is string && data.displayName.size() <= 80 &&
+        data.gradeOrRole is string && data.gradeOrRole.size() <= 80 &&
+        data.avatarUri is string && data.avatarUri.size() <= 1000 &&
+        data.onboardingCompleted is bool &&
+        data.preferredCategories is list && data.preferredCategories.size() <= 10 &&
+        (data.preferredCategories.size() == 0 || data.preferredCategories[0] is string) &&
+        data.aiDataConsent is bool &&
+        data.aiStyle in ['BALANCED', 'CONCISE', 'DETAILED'] &&
+        data.themeMode in ['GRAPHITE', 'AMOLED', 'LIGHT'] &&
+        data.uiDensity in ['COMFORTABLE', 'COMPACT'] &&
+        data.notifyLessons is bool &&
+        data.notifyHomework is bool &&
+        data.notifyDeadlines is bool &&
+        data.notifyEvents is bool &&
+        data.notifyHabits is bool &&
+        data.notifyTasks is bool &&
+        data.reminderLeadMinutes is int && data.reminderLeadMinutes >= 0 && data.reminderLeadMinutes <= 180 &&
+        isValidTimestampBound(data.createdAt) &&
+        isValidTimestampBound(data.updatedAt);
+    }
+
+    function isValidLesson(data) {
+      return data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 100 &&
+        data.dayOfWeek is int && data.dayOfWeek >= 1 && data.dayOfWeek <= 7 &&
+        data.startMinutes is int && data.startMinutes >= 0 && data.startMinutes <= 1439 &&
+        data.endMinutes is int && data.endMinutes > data.startMinutes && data.endMinutes <= 1440 &&
+        data.room is string && data.room.size() <= 40 &&
+        data.teacher is string && data.teacher.size() <= 100 &&
+        data.status in ['ACTIVE', 'CANCELLED'] &&
+        isValidTimestampBound(data.createdAt) &&
+        isValidTimestampBound(data.updatedAt);
+    }
+
+    function isValidHomework(data) {
+      return data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 100 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.description is string && data.description.size() <= 1000 &&
+        data.dueEpochMillis is int && data.dueEpochMillis >= 0 &&
+        data.completed is bool &&
+        data.reminderEnabled is bool &&
+        isValidTimestampBound(data.createdAt) &&
+        isValidTimestampBound(data.updatedAt);
+    }
+
+    function isValidGrade(data) {
+      return data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 100 &&
+        data.score is number && data.score >= 1 && data.score <= 100 &&
+        data.maxScore is number && data.maxScore >= 1 && data.maxScore <= 100 &&
+        data.weight is number && data.weight >= 0.1 && data.weight <= 10 &&
+        data.note is string && data.note.size() <= 300 &&
+        data.dateEpochMillis is int && data.dateEpochMillis >= 0 &&
+        isValidTimestampBound(data.createdAt) &&
+        isValidTimestampBound(data.updatedAt);
+    }
+
+    function isValidTask(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.description is string && data.description.size() <= 1000 &&
+        isValidCategory(data.category) &&
+        isValidPriority(data.priority) &&
+        isValidTaskStatus(data.status) &&
+        data.dueEpochMillis is int && data.dueEpochMillis >= 0 &&
+        data.reminderEnabled is bool &&
+        isValidRecurrence(data.recurrence) &&
+        isValidTimestampBound(data.createdAt) &&
+        isValidTimestampBound(data.updatedAt);
+    }
+
+    function isValidHabit(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.targetDaysPerWeek is int && data.targetDaysPerWeek >= 1 && data.targetDaysPerWeek <= 7 &&
+        data.reminderMinutes is int && data.reminderMinutes >= -1 && data.reminderMinutes <= 1439 &&
+        data.completedDates is list && data.completedDates.size() <= 400 &&
+        (data.completedDates.size() == 0 || data.completedDates[0] is string) &&
+        data.currentStreak is int && data.currentStreak >= 0 && data.currentStreak <= 10000 &&
+        data.bestStreak is int && data.bestStreak >= 0 && data.bestStreak <= 10000 &&
+        isValidTimestampBound(data.createdAt) &&
+        isValidTimestampBound(data.updatedAt);
+    }
+
+    function isValidNote(data) {
+      return data.title is string && data.title.size() <= 160 &&
+        data.content is string && data.content.size() <= 5000 &&
+        data.category is string && data.category.size() <= 60 &&
+        isValidColorTag(data.colorTag) &&
+        data.pinned is bool &&
+        data.checklistLines is list && data.checklistLines.size() <= 100 &&
+        (data.checklistLines.size() == 0 || data.checklistLines[0] is string) &&
+        isValidTimestampBound(data.createdAt) &&
+        isValidTimestampBound(data.updatedAt);
+    }
+
+    function isValidGoal(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.description is string && data.description.size() <= 1000 &&
+        isValidCategory(data.category) &&
+        data.targetDateEpochMillis is int && data.targetDateEpochMillis >= 0 &&
+        data.milestoneLines is list && data.milestoneLines.size() <= 50 &&
+        (data.milestoneLines.size() == 0 || data.milestoneLines[0] is string) &&
+        isValidTimestampBound(data.createdAt) &&
+        isValidTimestampBound(data.updatedAt);
+    }
+
+    function isValidCalendarEvent(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.description is string && data.description.size() <= 1000 &&
+        data.startEpochMillis is int && data.startEpochMillis >= 0 &&
+        data.endEpochMillis is int && data.endEpochMillis >= data.startEpochMillis &&
+        isValidCategory(data.category) &&
+        data.reminderEnabled is bool &&
+        isValidTimestampBound(data.createdAt) &&
+        isValidTimestampBound(data.updatedAt);
+    }
+
+    // --- USER PROFILE & ISOLATED SUBCOLLECTIONS ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow create: if isOwner(userId) && isValidId(userId) &&
+        incoming().keys().hasAll([
+          'userId', 'displayName', 'gradeOrRole', 'avatarUri', 'onboardingCompleted',
+          'preferredCategories', 'aiDataConsent', 'aiStyle', 'themeMode', 'uiDensity',
+          'notifyLessons', 'notifyHomework', 'notifyDeadlines', 'notifyEvents',
+          'notifyHabits', 'notifyTasks', 'reminderLeadMinutes', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'displayName', 'gradeOrRole', 'avatarUri', 'onboardingCompleted',
+          'preferredCategories', 'aiDataConsent', 'aiStyle', 'themeMode', 'uiDensity',
+          'notifyLessons', 'notifyHomework', 'notifyDeadlines', 'notifyEvents',
+          'notifyHabits', 'notifyTasks', 'reminderLeadMinutes', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) && isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'gradeOrRole', 'avatarUri', 'onboardingCompleted',
+          'preferredCategories', 'aiDataConsent', 'aiStyle', 'themeMode', 'uiDensity',
+          'notifyLessons', 'notifyHomework', 'notifyDeadlines', 'notifyEvents',
+          'notifyHabits', 'notifyTasks', 'reminderLeadMinutes', 'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Lessons subcollection
+      match /lessons/{lessonId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(lessonId);
+        allow create: if isOwner(userId) && isValidId(lessonId) &&
+          incoming().keys().hasAll(['subject', 'dayOfWeek', 'startMinutes', 'endMinutes', 'room', 'teacher', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['subject', 'dayOfWeek', 'startMinutes', 'endMinutes', 'room', 'teacher', 'status', 'createdAt', 'updatedAt']) &&
+          isValidLesson(incoming());
+        allow update: if isOwner(userId) && isValidId(lessonId) &&
+          isValidLesson(incoming()) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['subject', 'dayOfWeek', 'startMinutes', 'endMinutes', 'room', 'teacher', 'status', 'updatedAt']);
+      }
+
+      // Homework subcollection
+      match /homework/{homeworkId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(homeworkId);
+        allow create: if isOwner(userId) && isValidId(homeworkId) &&
+          incoming().keys().hasAll(['subject', 'title', 'description', 'dueEpochMillis', 'completed', 'reminderEnabled', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['subject', 'title', 'description', 'dueEpochMillis', 'completed', 'reminderEnabled', 'createdAt', 'updatedAt']) &&
+          isValidHomework(incoming());
+        allow update: if isOwner(userId) && isValidId(homeworkId) &&
+          isValidHomework(incoming()) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['subject', 'title', 'description', 'dueEpochMillis', 'completed', 'reminderEnabled', 'updatedAt']);
+      }
+
+      // Grades subcollection
+      match /grades/{gradeId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(gradeId);
+        allow create: if isOwner(userId) && isValidId(gradeId) &&
+          incoming().keys().hasAll(['subject', 'score', 'maxScore', 'weight', 'note', 'dateEpochMillis', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['subject', 'score', 'maxScore', 'weight', 'note', 'dateEpochMillis', 'createdAt', 'updatedAt']) &&
+          isValidGrade(incoming());
+        allow update: if isOwner(userId) && isValidId(gradeId) &&
+          isValidGrade(incoming()) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['subject', 'score', 'maxScore', 'weight', 'note', 'dateEpochMillis', 'updatedAt']);
+      }
+
+      // Tasks subcollection
+      match /tasks/{taskId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(taskId);
+        allow create: if isOwner(userId) && isValidId(taskId) &&
+          incoming().keys().hasAll(['title', 'description', 'category', 'priority', 'status', 'dueEpochMillis', 'reminderEnabled', 'recurrence', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['title', 'description', 'category', 'priority', 'status', 'dueEpochMillis', 'reminderEnabled', 'recurrence', 'createdAt', 'updatedAt']) &&
+          isValidTask(incoming());
+        allow update: if isOwner(userId) && isValidId(taskId) &&
+          isValidTask(incoming()) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'category', 'priority', 'status', 'dueEpochMillis', 'reminderEnabled', 'recurrence', 'updatedAt']);
+      }
+
+      // Habits subcollection
+      match /habits/{habitId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(habitId);
+        allow create: if isOwner(userId) && isValidId(habitId) &&
+          incoming().keys().hasAll(['title', 'targetDaysPerWeek', 'reminderMinutes', 'completedDates', 'currentStreak', 'bestStreak', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['title', 'targetDaysPerWeek', 'reminderMinutes', 'completedDates', 'currentStreak', 'bestStreak', 'createdAt', 'updatedAt']) &&
+          isValidHabit(incoming());
+        allow update: if isOwner(userId) && isValidId(habitId) &&
+          isValidHabit(incoming()) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'targetDaysPerWeek', 'reminderMinutes', 'completedDates', 'currentStreak', 'bestStreak', 'updatedAt']);
+      }
+
+      // Notes subcollection
+      match /notes/{noteId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(noteId);
+        allow create: if isOwner(userId) && isValidId(noteId) &&
+          incoming().keys().hasAll(['title', 'content', 'category', 'colorTag', 'pinned', 'checklistLines', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['title', 'content', 'category', 'colorTag', 'pinned', 'checklistLines', 'createdAt', 'updatedAt']) &&
+          isValidNote(incoming());
+        allow update: if isOwner(userId) && isValidId(noteId) &&
+          isValidNote(incoming()) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'category', 'colorTag', 'pinned', 'checklistLines', 'updatedAt']);
+      }
+
+      // Goals subcollection
+      match /goals/{goalId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(goalId);
+        allow create: if isOwner(userId) && isValidId(goalId) &&
+          incoming().keys().hasAll(['title', 'description', 'category', 'targetDateEpochMillis', 'milestoneLines', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['title', 'description', 'category', 'targetDateEpochMillis', 'milestoneLines', 'createdAt', 'updatedAt']) &&
+          isValidGoal(incoming());
+        allow update: if isOwner(userId) && isValidId(goalId) &&
+          isValidGoal(incoming()) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'category', 'targetDateEpochMillis', 'milestoneLines', 'updatedAt']);
+      }
+
+      // Calendar Events subcollection
+      match /events/{eventId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(eventId);
+        allow create: if isOwner(userId) && isValidId(eventId) &&
+          incoming().keys().hasAll(['title', 'description', 'startEpochMillis', 'endEpochMillis', 'category', 'reminderEnabled', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['title', 'description', 'startEpochMillis', 'endEpochMillis', 'category', 'reminderEnabled', 'createdAt', 'updatedAt']) &&
+          isValidCalendarEvent(incoming());
+        allow update: if isOwner(userId) && isValidId(eventId) &&
+          isValidCalendarEvent(incoming()) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'startEpochMillis', 'endEpochMillis', 'category', 'reminderEnabled', 'updatedAt']);
+      }
+    }
+  }
+}

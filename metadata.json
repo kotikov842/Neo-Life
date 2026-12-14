@@ -1,0 +1,6 @@
+{
+  "name": "Neo Life",
+  "description": "Персональная операционная система для учёбы, задач, привычек, заметок, целей, календаря и ассистента NEO AI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
