@@ -1,51 +1,141 @@
-
-name: Build Android APK
+name: Build NEO Life Debug APK
 
 on:
-  workflow_dispatch:
   push:
     branches:
       - main
+      - master
+  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  build:
-    name: Compile Android APK
+  build-debug-apk:
+    name: Build Debug APK
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Java 17
+      - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
-          distribution: temurin
+          distribution: 'temurin'
           java-version: '17'
 
-      - name: Generate Debug Keystore
-        run: |
-          keytool -genkeypair -v \
-            -keystore debug.keystore \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
 
-      - name: Build APK
+      - name: Restore Firebase google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
-          chmod +x ./gradlew
-          ./gradlew --no-daemon assembleDebug
+          set +x
+          set -euo pipefail
 
-      - name: Upload APK
+          if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n' | base64 --decode > app/google-services.json
+            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
+          elif [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
+            TRIMMED="$(printf '%s' "$GOOGLE_SERVICES_JSON" | sed -e 's/^[[:space:]]*//')"
+            if [[ "$TRIMMED" == \{* ]]; then
+              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+              echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret (raw JSON)."
+            else
+              printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r\n' | base64 --decode > app/google-services.json
+              echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret (base64)."
+            fi
+          fi
+
+          if [ ! -s app/google-services.json ]; then
+            echo "::error::Missing app/google-services.json. Add secret GOOGLE_SERVICES_JSON (raw JSON or base64) or GOOGLE_SERVICES_JSON_BASE64 in GitHub Settings -> Secrets and variables -> Actions, or place the Firebase config at app/google-services.json for package com.aistudio.neolife.kzvqmx."
+            exit 1
+          fi
+
+          python3 - <<'PY'
+          import json, sys
+
+          try:
+              with open("app/google-services.json", "r", encoding="utf-8") as f:
+                  data = json.load(f)
+          except Exception as exc:
+              print(f"::error::app/google-services.json is not valid JSON: {exc}")
+              sys.exit(1)
+
+          expected_pkg = "com.aistudio.neolife.kzvqmx"
+          clients = data.get("client", [])
+          matched = None
+          for client in clients:
+              pkg = client.get("client_info", {}).get("android_client_info", {}).get("package_name")
+              if pkg == expected_pkg:
+                  matched = client
+                  break
+
+          if matched is None:
+              print(f"::error::app/google-services.json does not contain package '{expected_pkg}'. Download the matching config from Firebase Console.")
+              sys.exit(1)
+
+          oauth_clients = matched.get("oauth_client", [])
+          has_web_client = any(c.get("client_type") == 3 and c.get("client_id") for c in oauth_clients)
+          if not has_web_client:
+              print("::error::app/google-services.json is missing a Web OAuth client (client_type == 3). Enable Google Sign-In in Firebase Console -> Authentication -> Sign-in method and re-download google-services.json so default_web_client_id is generated.")
+              sys.exit(1)
+
+          print("Verified app/google-services.json for package com.aistudio.neolife.kzvqmx (Web OAuth client present).")
+          PY
+
+      - name: Prepare debug.keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          set +x
+          set -euo pipefail
+
+          if [ -n "${DEBUG_KEYSTORE_BASE64:-}" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > debug.keystore
+            echo "Restored debug.keystore from DEBUG_KEYSTORE_BASE64 secret."
+          elif [ -s debug.keystore.base64 ]; then
+            tr -d '\r\n' < debug.keystore.base64 | base64 --decode > debug.keystore
+            echo "Restored debug.keystore from repository debug.keystore.base64."
+          elif [ ! -s debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
+            echo "::warning::Generated a new ephemeral debug.keystore. Add its SHA-1 fingerprint to Firebase Console if Google Sign-In fails on this APK."
+          else
+            echo "Using existing debug.keystore."
+          fi
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Build Debug APK
+        run: ./gradlew --no-daemon assembleDebug
+
+      - name: Verify APK output
+        run: |
+          set -euo pipefail
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$APK_PATH" ]; then
+            echo "::error::Expected APK not found at $APK_PATH"
+            exit 1
+          fi
+          ls -lh "$APK_PATH"
+
+      - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Neo-Life-APK
+          name: neo-life-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
