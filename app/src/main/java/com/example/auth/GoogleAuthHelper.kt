@@ -3,7 +3,9 @@ package com.example.auth
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
 import android.content.res.Resources
+import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
@@ -28,7 +30,9 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.OAuthProvider
 import com.google.firebase.auth.auth
+import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -38,12 +42,13 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
 private const val AUTH_TAG = "Auth"
-private const val INSTANT_CANCEL_THRESHOLD_MS = 350L
+private const val INSTANT_CANCEL_THRESHOLD_MS = 400L
 
 internal sealed interface GoogleSignInOutcome {
     data object Success : GoogleSignInOutcome
     data object Cancelled : GoogleSignInOutcome
     data object NoCredentials : GoogleSignInOutcome
+    data class TechnicalRejection(val diagnostic: String, val userMessage: String) : GoogleSignInOutcome
     data class Failure(val message: String) : GoogleSignInOutcome
 }
 
@@ -77,6 +82,30 @@ private fun resolveWebClientId(context: Context): String? = try {
     null
 }
 
+@Suppress("DEPRECATION")
+private fun getInstalledApkSha1(context: Context): String? = try {
+    val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        val info = context.packageManager.getPackageInfo(
+            context.packageName,
+            PackageManager.GET_SIGNING_CERTIFICATES
+        )
+        info.signingInfo?.let {
+            if (it.hasMultipleSigners()) it.apkContentsSigners else it.signingCertificateHistory
+        }
+    } else {
+        context.packageManager.getPackageInfo(
+            context.packageName,
+            PackageManager.GET_SIGNATURES
+        ).signatures
+    }
+    val certBytes = signatures?.firstOrNull()?.toByteArray() ?: return null
+    MessageDigest.getInstance("SHA-1")
+        .digest(certBytes)
+        .joinToString(":") { "%02X".format(it) }
+} catch (_: Exception) {
+    null
+}
+
 internal fun classifyCancellation(
     rawMessage: String?,
     elapsedMs: Long
@@ -84,8 +113,9 @@ internal fun classifyCancellation(
     val normalized = rawMessage.orEmpty().lowercase()
 
     if (normalized.contains("blocked") || normalized.contains("cooldown") || normalized.contains("too many")) {
-        return GoogleSignInOutcome.Failure(
-            "Google временно ограничил запросы входа из-за частых отмен. Подождите немного или перезапустите приложение и попробуйте снова."
+        return GoogleSignInOutcome.TechnicalRejection(
+            diagnostic = "CM_COOLDOWN",
+            userMessage = "Google временно ограничил системные запросы Credential Manager из-за частых отмен."
         )
     }
 
@@ -101,13 +131,13 @@ internal fun classifyCancellation(
             normalized.contains("284") ||
             normalized.contains("network") ||
             normalized.contains("play services") ||
-            normalized.contains("client id")
+            normalized.contains("client id") ||
+            normalized.contains("no credential")
 
     if (isTechnicalRejection || elapsedMs in 0 until INSTANT_CANCEL_THRESHOLD_MS) {
-        return GoogleSignInOutcome.Failure(
-            "Системное окно входа Google не открылось или было отклонено сервисами Google. " +
-                "Проверьте интернет, актуальность Google Play Services, вход в Google-аккаунт на смартфоне " +
-                "и совпадение SHA-1/SHA-256 ключа подписи APK с настройками Firebase Console."
+        return GoogleSignInOutcome.TechnicalRejection(
+            diagnostic = "CM_INSTANT_OR_OAUTH_${elapsedMs}ms",
+            userMessage = "Системное окно Credential Manager не открылось или было отклонено сервисами Google."
         )
     }
 
@@ -125,6 +155,10 @@ internal fun mapFirebaseErrorCodeToMessage(errorCode: String?): String = when (e
         "Нет подключения к серверам Firebase. Проверьте интернет-соединение и повторите попытку."
     "ERROR_TOO_MANY_REQUESTS" ->
         "Слишком много попыток входа подряд. Подождите немного и попробуйте снова."
+    "ERROR_WEB_CONTEXT_ALREADY_PRESENTED" ->
+        "Окно авторизации Google уже открыто. Подождите секунду и попробуйте снова."
+    "ERROR_WEB_INTERNAL_ERROR" ->
+        "Ошибка браузера при авторизации Google. Убедитесь, что на устройстве установлен и включён Chrome или системный браузер."
     else ->
         "Ошибка Firebase Authentication${if (!errorCode.isNullOrBlank()) " ($errorCode)" else ""}. Проверьте настройки проекта и интернет."
 }
@@ -145,13 +179,15 @@ internal fun mapAuthThrowableToOutcome(
         )
 
     is GetCredentialUnsupportedException ->
-        GoogleSignInOutcome.Failure(
-            "Credential Manager не поддерживается текущей версией Google Play Services на устройстве. Обновите Google Play Services."
+        GoogleSignInOutcome.TechnicalRejection(
+            diagnostic = "CM_UNSUPPORTED",
+            userMessage = "Credential Manager не поддерживается текущей версией Google Play Services на устройстве."
         )
 
     is GetCredentialProviderConfigurationException ->
-        GoogleSignInOutcome.Failure(
-            "На устройстве отсутствует или отключён провайдер Google Play Services для входа. Проверьте Google Play Services."
+        GoogleSignInOutcome.TechnicalRejection(
+            diagnostic = "CM_NO_PROVIDER",
+            userMessage = "На устройстве не настроен провайдер Google для Credential Manager."
         )
 
     is GoogleIdTokenParsingException ->
@@ -164,30 +200,48 @@ internal fun mapAuthThrowableToOutcome(
             "Ошибка сети при авторизации. Проверьте подключение к интернету и попробуйте снова."
         )
 
-    is FirebaseAuthException ->
-        GoogleSignInOutcome.Failure(mapFirebaseErrorCodeToMessage(throwable.errorCode))
+    is FirebaseAuthException -> {
+        val code = throwable.errorCode
+        val msgLower = throwable.message.orEmpty().lowercase()
+        if (code == "ERROR_WEB_CONTEXT_CANCELED" || msgLower.contains("web operation was canceled")) {
+            GoogleSignInOutcome.Cancelled
+        } else {
+            GoogleSignInOutcome.Failure(mapFirebaseErrorCodeToMessage(code))
+        }
+    }
 
     is GetCredentialCustomException -> {
         val msg = throwable.errorMessage?.toString().orEmpty().lowercase()
         if (msg.contains("network")) {
             GoogleSignInOutcome.Failure("Ошибка сети при обращении к Google. Проверьте интернет и повторите попытку.")
         } else {
-            GoogleSignInOutcome.Failure(
-                "Сервисы Google вернули ошибку (${throwable.type.substringAfterLast('.')}). Проверьте Google Play Services и настройки OAuth в Firebase Console."
+            GoogleSignInOutcome.TechnicalRejection(
+                diagnostic = throwable.type.substringAfterLast('.'),
+                userMessage = "Сервисы Google отклонили запрос Credential Manager."
             )
         }
     }
 
     is GetCredentialException ->
-        GoogleSignInOutcome.Failure(
-            "Не удалось открыть окно входа Google (${throwable.type.substringAfterLast('.')}). Проверьте интернет и настройки Firebase/OAuth."
+        GoogleSignInOutcome.TechnicalRejection(
+            diagnostic = throwable.type.substringAfterLast('.'),
+            userMessage = "Не удалось открыть системное окно Credential Manager."
         )
 
-    else ->
-        GoogleSignInOutcome.Failure(
-            "Не удалось выполнить вход через Google. Проверьте интернет-соединение и попробуйте снова."
-        )
+    else -> {
+        val msgLower = throwable.message.orEmpty().lowercase()
+        if (msgLower.contains("web operation was canceled") || msgLower.contains("canceled by the user")) {
+            GoogleSignInOutcome.Cancelled
+        } else {
+            GoogleSignInOutcome.Failure(
+                "Не удалось выполнить вход через Google (${throwable::class.java.simpleName}). Проверьте интернет и попробуйте снова."
+            )
+        }
+    }
 }
+
+internal fun shouldFallbackToWebGoogleSignIn(outcome: GoogleSignInOutcome): Boolean =
+    outcome is GoogleSignInOutcome.NoCredentials || outcome is GoogleSignInOutcome.TechnicalRejection
 
 private suspend fun executeGoogleCredentialSignIn(
     activity: Activity,
@@ -222,7 +276,7 @@ private suspend fun executeGoogleCredentialSignIn(
             return GoogleSignInOutcome.Failure("Firebase не вернул пользователя после входа. Попробуйте снова.")
         }
 
-        Log.i(AUTH_TAG, "Firebase Google Sign-In succeeded.")
+        Log.i(AUTH_TAG, "Firebase Google Sign-In succeeded via CredentialManager.")
         GoogleSignInOutcome.Success
     } catch (e: NoCredentialException) {
         val elapsedMs = SystemClock.elapsedRealtime() - startTimeMs
@@ -247,6 +301,67 @@ private suspend fun executeGoogleCredentialSignIn(
             Log.e(AUTH_TAG, "Google Sign-In failed (${e::class.java.simpleName}) after ${elapsedMs}ms", e)
         }
         mapAuthThrowableToOutcome(e, elapsedMs)
+    }
+}
+
+private suspend fun executeFirebaseGoogleOAuthSignIn(activity: Activity): GoogleSignInOutcome {
+    val startTimeMs = SystemClock.elapsedRealtime()
+    return try {
+        val auth = Firebase.auth
+        val pendingTask = auth.pendingAuthResult
+        val authResult = if (pendingTask != null) {
+            Log.i(AUTH_TAG, "Resuming pending Firebase Google OAuth sign-in result.")
+            pendingTask.await()
+        } else {
+            val provider = OAuthProvider.newBuilder("google.com")
+                .addCustomParameter("prompt", "select_account")
+                .build()
+            Log.i(AUTH_TAG, "Launching Firebase Google OAuth provider fallback.")
+            auth.startActivityForSignInWithProvider(activity, provider).await()
+        }
+
+        if (authResult.user == null && auth.currentUser == null) {
+            GoogleSignInOutcome.Failure("Firebase не вернул пользователя после входа через Google.")
+        } else {
+            Log.i(AUTH_TAG, "Firebase Google Sign-In succeeded via Firebase OAuthProvider.")
+            GoogleSignInOutcome.Success
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        val elapsedMs = SystemClock.elapsedRealtime() - startTimeMs
+        val outcome = mapAuthThrowableToOutcome(e, elapsedMs)
+        if (outcome is GoogleSignInOutcome.Cancelled) {
+            Log.w(AUTH_TAG, "Firebase Google OAuth flow cancelled by user after ${elapsedMs}ms.")
+        } else {
+            Log.e(AUTH_TAG, "Firebase Google OAuth fallback failed (${e::class.java.simpleName})", e)
+        }
+        outcome
+    }
+}
+
+fun checkPendingGoogleSignIn(
+    context: Context,
+    onAuthSuccess: () -> Unit,
+    onAuthError: (String) -> Unit,
+    scope: CoroutineScope
+): Job? {
+    if (!ensureFirebaseReady(context)) return null
+    val pendingTask = runCatching { Firebase.auth.pendingAuthResult }.getOrNull() ?: return null
+    return scope.launch {
+        try {
+            val result = pendingTask.await()
+            if (result.user != null || Firebase.auth.currentUser != null) {
+                onAuthSuccess()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val outcome = mapAuthThrowableToOutcome(e, 1000L)
+            if (outcome is GoogleSignInOutcome.Failure) {
+                onAuthError(outcome.message)
+            }
+        }
     }
 }
 
@@ -320,17 +435,9 @@ fun onGoogleSignInClicked(
 
     return scope.launch {
         val primaryOutcome = executeGoogleCredentialSignIn(activity, credentialManager, primaryRequest)
-        val finalOutcome = if (primaryOutcome is GoogleSignInOutcome.NoCredentials) {
-            Log.i(AUTH_TAG, "Primary SIWG returned NoCredentials; trying single-option GoogleId fallback.")
-            val fallbackOption = GetGoogleIdOption.Builder()
-                .setFilterByAuthorizedAccounts(false)
-                .setServerClientId(clientId)
-                .setAutoSelectEnabled(false)
-                .build()
-            val fallbackRequest = GetCredentialRequest.Builder()
-                .addCredentialOption(fallbackOption)
-                .build()
-            executeGoogleCredentialSignIn(activity, credentialManager, fallbackRequest)
+        val finalOutcome = if (shouldFallbackToWebGoogleSignIn(primaryOutcome)) {
+            Log.i(AUTH_TAG, "CredentialManager could not display Google picker ($primaryOutcome); switching to Firebase Google OAuth flow.")
+            executeFirebaseGoogleOAuthSignIn(activity)
         } else {
             primaryOutcome
         }
@@ -339,10 +446,18 @@ fun onGoogleSignInClicked(
             GoogleSignInOutcome.Success -> onAuthSuccess()
             GoogleSignInOutcome.Cancelled -> onAuthCancelled()
             GoogleSignInOutcome.NoCredentials -> onAuthError(
-                "На устройстве не найден доступный аккаунт Google или запрос отклонён OAuth. " +
-                    "Добавьте аккаунт Google в настройках Android и проверьте SHA-1/SHA-256 в Firebase Console."
+                "На устройстве не найден доступный аккаунт Google. Добавьте аккаунт Google в настройках Android."
             )
-            is GoogleSignInOutcome.Failure -> onAuthError(finalOutcome.message)
+            is GoogleSignInOutcome.TechnicalRejection -> {
+                val sha1 = getInstalledApkSha1(context)
+                val suffix = if (sha1 != null) "\nSHA-1 APK: $sha1" else ""
+                onAuthError("${finalOutcome.userMessage} (${finalOutcome.diagnostic})$suffix")
+            }
+            is GoogleSignInOutcome.Failure -> {
+                val sha1 = getInstalledApkSha1(context)
+                val suffix = if (sha1 != null) "\nSHA-1 APK: $sha1" else ""
+                onAuthError("${finalOutcome.message}$suffix")
+            }
         }
     }
 }

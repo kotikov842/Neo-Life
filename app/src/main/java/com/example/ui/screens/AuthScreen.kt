@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.auth.attemptAutoSignIn
+import com.example.auth.checkPendingGoogleSignIn
 import com.example.auth.onGoogleSignInClicked
 import com.example.ui.components.NeoBackgroundBox
 import com.example.ui.components.NeoGlassCard
@@ -73,6 +74,26 @@ fun AuthScreen(
     var autoSignInJob by remember { mutableStateOf<Job?>(null) }
 
     LaunchedEffect(skipAutoSignIn) {
+        val pendingJob = checkPendingGoogleSignIn(
+            context = context,
+            onAuthSuccess = {
+                isCheckingSession = false
+                isLoading = false
+                onAuthSuccess()
+            },
+            onAuthError = { msg ->
+                isCheckingSession = false
+                isLoading = false
+                errorMessage = msg
+            },
+            scope = scope
+        )
+        if (pendingJob != null) {
+            isLoading = true
+            isCheckingSession = false
+            return@LaunchedEffect
+        }
+
         if (!skipAutoSignIn) {
             isCheckingSession = true
             autoSignInJob = attemptAutoSignIn(
