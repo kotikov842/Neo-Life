@@ -1,6 +1,7 @@
 package com.example.data
 
 import androidx.annotation.Keep
+import androidx.compose.runtime.Immutable
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
@@ -103,7 +104,61 @@ enum class AiStyle(val labelRu: String) {
     }
 }
 
+enum class StudyMode(val labelRu: String, val shortLabelRu: String, val descriptionRu: String) {
+    GENERAL("Свободный", "Обычный", "Универсальный персональный ассистент NEO AI"),
+    TEACHER("Учитель", "Учитель", "Понятно объясняет темы, приводит примеры и проверяет понимание"),
+    SOLVER("Решатель", "Решатель", "Строгий пошаговый разбор математических, физических и логических задач"),
+    HOMEWORK("Домашка", "Домашка", "Помогает с домашними заданиями по предмету и дедлайну"),
+    EXAM_PREP("Контрольная", "КР / Тест", "Готовит шпаргалки, тренировочные вопросы и план повторения к контрольной"),
+    PLANNER("Планировщик", "План", "Составляет реалистичный план дня и учёбы на основе вашего расписания");
+
+    companion object {
+        fun fromRaw(raw: String?): StudyMode =
+            entries.firstOrNull { it.name == raw } ?: GENERAL
+    }
+}
+
+enum class HomeworkAgentMode(val labelRu: String, val descriptionRu: String) {
+    HINTS("Подсказки", "Наводящие шаги без раскрытия готового ответа"),
+    EXPLAIN("Объяснение", "Разбор теории, правил и логики задания"),
+    STEP_BY_STEP("Пошагово", "Детальное решение по шагам с проверкой"),
+    FULL_SOLUTION("Полный ответ", "Готовый структурированный вариант решения");
+
+    companion object {
+        fun fromRaw(raw: String?): HomeworkAgentMode =
+            entries.firstOrNull { it.name == raw } ?: STEP_BY_STEP
+    }
+}
+
+enum class MemoryCategory(val labelRu: String) {
+    PROFILE("Профиль"),
+    INTERESTS("Интересы"),
+    GOALS("Цели"),
+    PROJECTS("Проекты"),
+    LEARNING_PREFS("Стиль обучения"),
+    COMMUNICATION_PREFS("Стиль общения"),
+    USEFUL_CONTEXT("Полезный контекст");
+
+    companion object {
+        fun fromRaw(raw: String?): MemoryCategory =
+            entries.firstOrNull { it.name == raw } ?: USEFUL_CONTEXT
+    }
+}
+
+enum class ExamType(val labelRu: String) {
+    TEST("Контрольная"),
+    QUIZ("Самостоятельная"),
+    EXAM("Экзамен"),
+    PROJECT("Проект");
+
+    companion object {
+        fun fromRaw(raw: String?): ExamType =
+            entries.firstOrNull { it.name == raw } ?: TEST
+    }
+}
+
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class UserProfile(
     val userId: String = "",
@@ -123,11 +178,21 @@ data class UserProfile(
     val notifyHabits: Boolean = true,
     val notifyTasks: Boolean = true,
     val reminderLeadMinutes: Int = 15,
+    val autoModelRouting: Boolean = true,
+    val manualModelId: String = "gemini-4-hydrogen",
+    val defaultModelId: String = "gemini-4-hydrogen",
+    val complexModelId: String = "gemini-4-hydrogen",
+    val homeworkModelId: String = "gemini-4-hydrogen",
+    val visionModelId: String = "gemini-4-hydrogen",
+    val memoryEnabled: Boolean = true,
+    val activeStudyMode: String = StudyMode.GENERAL.name,
+    val includeGradesInAi: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class Lesson(
     @DocumentId val id: String = "",
@@ -143,6 +208,7 @@ data class Lesson(
 )
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class HomeworkItem(
     @DocumentId val id: String = "",
@@ -157,6 +223,24 @@ data class HomeworkItem(
 )
 
 @Keep
+@Immutable
+@IgnoreExtraProperties
+data class ExamItem(
+    @DocumentId val id: String = "",
+    val subject: String = "",
+    val title: String = "",
+    val examType: String = ExamType.TEST.name,
+    val dateEpochMillis: Long = 0L,
+    val room: String = "",
+    val notes: String = "",
+    val prepCompleted: Boolean = false,
+    val reminderEnabled: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@Immutable
 @IgnoreExtraProperties
 data class GradeItem(
     @DocumentId val id: String = "",
@@ -171,6 +255,7 @@ data class GradeItem(
 )
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class TaskItem(
     @DocumentId val id: String = "",
@@ -187,6 +272,7 @@ data class TaskItem(
 )
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class HabitItem(
     @DocumentId val id: String = "",
@@ -201,6 +287,7 @@ data class HabitItem(
 )
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class NoteItem(
     @DocumentId val id: String = "",
@@ -210,11 +297,14 @@ data class NoteItem(
     val colorTag: String = NoteColorTag.EMERALD.name,
     val pinned: Boolean = false,
     val checklistLines: List<String> = emptyList(),
+    val linkedHomeworkId: String = "",
+    val linkedSubject: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class GoalItem(
     @DocumentId val id: String = "",
@@ -234,6 +324,7 @@ data class GoalItem(
 }
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class CalendarEventItem(
     @DocumentId val id: String = "",
@@ -247,6 +338,71 @@ data class CalendarEventItem(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
+@Immutable
+@IgnoreExtraProperties
+data class AiConversation(
+    @DocumentId val id: String = "",
+    val title: String = "Новый диалог",
+    val studyMode: String = StudyMode.GENERAL.name,
+    val linkedHomeworkId: String = "",
+    val lastModelId: String = "gemini-4-hydrogen",
+    val preview: String = "",
+    val messageCount: Int = 0,
+    val lastActivityMillis: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@Immutable
+@IgnoreExtraProperties
+data class AiStoredMessage(
+    @DocumentId val id: String = "",
+    val conversationId: String = "",
+    val role: String = "user",
+    val text: String = "",
+    val modelId: String = "",
+    val studyMode: String = StudyMode.GENERAL.name,
+    val attachmentSummary: String = "",
+    val clientTimestampMillis: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@Immutable
+@IgnoreExtraProperties
+data class MemoryFact(
+    @DocumentId val id: String = "",
+    val category: String = MemoryCategory.USEFUL_CONTEXT.name,
+    val content: String = "",
+    val source: String = "dialog",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@Immutable
+@IgnoreExtraProperties
+data class MemoryLogItem(
+    @DocumentId val id: String = "",
+    val action: String = "added",
+    val summary: String = "",
+    val timestampMillis: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Immutable
+data class PendingMemoryProposal(
+    val id: String,
+    val category: MemoryCategory,
+    val content: String,
+    val source: String = "dialog"
+)
+
+@Immutable
 data class CheckLine(val checked: Boolean, val text: String)
 
 fun parseCheckLine(raw: String): CheckLine {
@@ -260,17 +416,31 @@ fun parseCheckLine(raw: String): CheckLine {
 fun encodeCheckLine(checked: Boolean, text: String): String =
     "${if (checked) "1" else "0"}|${text.trim()}"
 
-// --- Date & Time Utilities (API 24+ safe) ---
+// --- Date & Time Utilities (API 24+ safe, ThreadLocal cached formatters for 120 Hz) ---
 
 object NeoDateUtils {
     private val ruLocale = Locale("ru", "RU")
 
+    private val isoDateFmt = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+    }
+    private val shortDateRuFmt = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat = SimpleDateFormat("d MMM", ruLocale)
+    }
+    private val fullDateHeaderRuFmt = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat = SimpleDateFormat("EEEE, d MMMM", ruLocale)
+    }
+    private val dateTimeRuFmt = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat = SimpleDateFormat("d MMM, HH:mm", ruLocale)
+    }
+    private val timeFmt = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat = SimpleDateFormat("HH:mm", Locale.US)
+    }
+
     fun todayKey(): String = dateKeyFromMillis(System.currentTimeMillis())
 
-    fun dateKeyFromMillis(millis: Long): String {
-        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        return fmt.format(Date(millis))
-    }
+    fun dateKeyFromMillis(millis: Long): String =
+        isoDateFmt.get()!!.format(Date(millis))
 
     fun currentDayOfWeekMon1(): Int {
         val cal = Calendar.getInstance()
@@ -325,31 +495,45 @@ object NeoDateUtils {
         return String.format(Locale.US, "%02d:%02d", h, m)
     }
 
+    fun formatCountdownSeconds(totalSeconds: Int): String {
+        val clamped = totalSeconds.coerceAtLeast(0)
+        val hours = clamped / 3600
+        val mins = (clamped % 3600) / 60
+        val secs = clamped % 60
+        return if (hours > 0) {
+            String.format(Locale.US, "%dч %02dм %02dс", hours, mins, secs)
+        } else {
+            String.format(Locale.US, "%02d:%02d", mins, secs)
+        }
+    }
+
     fun formatDateRu(millis: Long): String {
         if (millis <= 0L) return "Без срока"
-        val fmt = SimpleDateFormat("d MMM", ruLocale)
-        return fmt.format(Date(millis))
+        return shortDateRuFmt.get()!!.format(Date(millis))
     }
 
     fun formatFullDateHeaderRu(millis: Long = System.currentTimeMillis()): String {
-        val fmt = SimpleDateFormat("EEEE, d MMMM", ruLocale)
-        return fmt.format(Date(millis)).replaceFirstChar { it.uppercase(ruLocale) }
+        return fullDateHeaderRuFmt.get()!!.format(Date(millis)).replaceFirstChar { it.uppercase(ruLocale) }
     }
 
     fun formatDateTimeRu(millis: Long): String {
         if (millis <= 0L) return "Без срока"
-        val fmt = SimpleDateFormat("d MMM, HH:mm", ruLocale)
-        return fmt.format(Date(millis))
+        return dateTimeRuFmt.get()!!.format(Date(millis))
     }
 
-    fun formatTimeRu(millis: Long): String {
-        val fmt = SimpleDateFormat("HH:mm", Locale.US)
-        return fmt.format(Date(millis))
-    }
+    fun formatTimeRu(millis: Long): String =
+        timeFmt.get()!!.format(Date(millis))
 
     fun currentMinutesOfDay(): Int {
         val cal = Calendar.getInstance()
         return cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+    }
+
+    fun currentSecondsOfDay(): Int {
+        val cal = Calendar.getInstance()
+        return cal.get(Calendar.HOUR_OF_DAY) * 3600 +
+            cal.get(Calendar.MINUTE) * 60 +
+            cal.get(Calendar.SECOND)
     }
 
     fun greetingRu(): String {
@@ -376,7 +560,7 @@ object NeoDateUtils {
     fun computeStreaks(dates: List<String>): Pair<Int, Int> {
         if (dates.isEmpty()) return 0 to 0
         val distinct = dates.distinct().sorted()
-        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val fmt = isoDateFmt.get()!!
         var best = 1
         var run = 1
         for (i in 1 until distinct.size) {

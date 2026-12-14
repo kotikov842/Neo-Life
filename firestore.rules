@@ -49,6 +49,22 @@ service cloud.firestore {
       return c in ['EMERALD', 'MINT', 'AMBER', 'CORAL', 'SLATE', 'CYAN'];
     }
 
+    function isValidStudyMode(m) {
+      return m in ['GENERAL', 'TEACHER', 'SOLVER', 'HOMEWORK', 'EXAM_PREP', 'PLANNER'];
+    }
+
+    function isValidMemoryCategory(c) {
+      return c in ['PROFILE', 'INTERESTS', 'GOALS', 'PROJECTS', 'LEARNING_PREFS', 'COMMUNICATION_PREFS', 'USEFUL_CONTEXT'];
+    }
+
+    function isValidExamType(t) {
+      return t in ['TEST', 'QUIZ', 'EXAM', 'PROJECT'];
+    }
+
+    function isValidModelId(m) {
+      return m is string && m.size() >= 1 && m.size() <= 80;
+    }
+
     function isValidTimestampBound(ts) {
       return ts is timestamp && ts <= request.time;
     }
@@ -74,6 +90,15 @@ service cloud.firestore {
         data.notifyHabits is bool &&
         data.notifyTasks is bool &&
         data.reminderLeadMinutes is int && data.reminderLeadMinutes >= 0 && data.reminderLeadMinutes <= 180 &&
+        (!('autoModelRouting' in data) || data.autoModelRouting is bool) &&
+        (!('manualModelId' in data) || isValidModelId(data.manualModelId)) &&
+        (!('defaultModelId' in data) || isValidModelId(data.defaultModelId)) &&
+        (!('complexModelId' in data) || isValidModelId(data.complexModelId)) &&
+        (!('homeworkModelId' in data) || isValidModelId(data.homeworkModelId)) &&
+        (!('visionModelId' in data) || isValidModelId(data.visionModelId)) &&
+        (!('memoryEnabled' in data) || data.memoryEnabled is bool) &&
+        (!('activeStudyMode' in data) || isValidStudyMode(data.activeStudyMode)) &&
+        (!('includeGradesInAi' in data) || data.includeGradesInAi is bool) &&
         isValidTimestampBound(data.createdAt) &&
         isValidTimestampBound(data.updatedAt);
     }
@@ -96,6 +121,19 @@ service cloud.firestore {
         data.description is string && data.description.size() <= 1000 &&
         data.dueEpochMillis is int && data.dueEpochMillis >= 0 &&
         data.completed is bool &&
+        data.reminderEnabled is bool &&
+        isValidTimestampBound(data.createdAt) &&
+        isValidTimestampBound(data.updatedAt);
+    }
+
+    function isValidExam(data) {
+      return data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 100 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        isValidExamType(data.examType) &&
+        data.dateEpochMillis is int && data.dateEpochMillis >= 0 &&
+        data.room is string && data.room.size() <= 40 &&
+        data.notes is string && data.notes.size() <= 1000 &&
+        data.prepCompleted is bool &&
         data.reminderEnabled is bool &&
         isValidTimestampBound(data.createdAt) &&
         isValidTimestampBound(data.updatedAt);
@@ -139,12 +177,14 @@ service cloud.firestore {
 
     function isValidNote(data) {
       return data.title is string && data.title.size() <= 160 &&
-        data.content is string && data.content.size() <= 5000 &&
+        data.content is string && data.content.size() <= 12000 &&
         data.category is string && data.category.size() <= 60 &&
         isValidColorTag(data.colorTag) &&
         data.pinned is bool &&
         data.checklistLines is list && data.checklistLines.size() <= 100 &&
         (data.checklistLines.size() == 0 || data.checklistLines[0] is string) &&
+        (!('linkedHomeworkId' in data) || (data.linkedHomeworkId is string && data.linkedHomeworkId.size() <= 128)) &&
+        (!('linkedSubject' in data) || (data.linkedSubject is string && data.linkedSubject.size() <= 100)) &&
         isValidTimestampBound(data.createdAt) &&
         isValidTimestampBound(data.updatedAt);
     }
@@ -171,6 +211,46 @@ service cloud.firestore {
         isValidTimestampBound(data.updatedAt);
     }
 
+    function isValidAiConversation(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        isValidStudyMode(data.studyMode) &&
+        data.linkedHomeworkId is string && data.linkedHomeworkId.size() <= 128 &&
+        isValidModelId(data.lastModelId) &&
+        data.preview is string && data.preview.size() <= 240 &&
+        data.messageCount is int && data.messageCount >= 0 && data.messageCount <= 10000 &&
+        data.lastActivityMillis is int && data.lastActivityMillis >= 0 &&
+        isValidTimestampBound(data.createdAt) &&
+        isValidTimestampBound(data.updatedAt);
+    }
+
+    function isValidAiMessage(data) {
+      return data.conversationId is string && data.conversationId.size() >= 1 && data.conversationId.size() <= 128 &&
+        data.role in ['user', 'assistant'] &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 20000 &&
+        data.modelId is string && data.modelId.size() <= 80 &&
+        isValidStudyMode(data.studyMode) &&
+        data.attachmentSummary is string && data.attachmentSummary.size() <= 300 &&
+        data.clientTimestampMillis is int && data.clientTimestampMillis >= 0 &&
+        isValidTimestampBound(data.createdAt) &&
+        isValidTimestampBound(data.updatedAt);
+    }
+
+    function isValidMemoryFact(data) {
+      return isValidMemoryCategory(data.category) &&
+        data.content is string && data.content.size() >= 2 && data.content.size() <= 500 &&
+        data.source in ['dialog', 'command', 'manual'] &&
+        isValidTimestampBound(data.createdAt) &&
+        isValidTimestampBound(data.updatedAt);
+    }
+
+    function isValidMemoryLog(data) {
+      return data.action in ['added', 'edited', 'deleted', 'cleared'] &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 300 &&
+        data.timestampMillis is int && data.timestampMillis >= 0 &&
+        isValidTimestampBound(data.createdAt) &&
+        isValidTimestampBound(data.updatedAt);
+    }
+
     // --- USER PROFILE & ISOLATED SUBCOLLECTIONS ---
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
@@ -185,7 +265,10 @@ service cloud.firestore {
           'userId', 'displayName', 'gradeOrRole', 'avatarUri', 'onboardingCompleted',
           'preferredCategories', 'aiDataConsent', 'aiStyle', 'themeMode', 'uiDensity',
           'notifyLessons', 'notifyHomework', 'notifyDeadlines', 'notifyEvents',
-          'notifyHabits', 'notifyTasks', 'reminderLeadMinutes', 'createdAt', 'updatedAt'
+          'notifyHabits', 'notifyTasks', 'reminderLeadMinutes',
+          'autoModelRouting', 'manualModelId', 'defaultModelId', 'complexModelId',
+          'homeworkModelId', 'visionModelId', 'memoryEnabled', 'activeStudyMode',
+          'includeGradesInAi', 'createdAt', 'updatedAt'
         ]) &&
         isValidUserProfile(incoming(), userId);
 
@@ -197,7 +280,10 @@ service cloud.firestore {
           'displayName', 'gradeOrRole', 'avatarUri', 'onboardingCompleted',
           'preferredCategories', 'aiDataConsent', 'aiStyle', 'themeMode', 'uiDensity',
           'notifyLessons', 'notifyHomework', 'notifyDeadlines', 'notifyEvents',
-          'notifyHabits', 'notifyTasks', 'reminderLeadMinutes', 'updatedAt'
+          'notifyHabits', 'notifyTasks', 'reminderLeadMinutes',
+          'autoModelRouting', 'manualModelId', 'defaultModelId', 'complexModelId',
+          'homeworkModelId', 'visionModelId', 'memoryEnabled', 'activeStudyMode',
+          'includeGradesInAi', 'updatedAt'
         ]);
 
       allow delete: if isOwner(userId) && isValidId(userId);
@@ -228,6 +314,20 @@ service cloud.firestore {
           isValidHomework(incoming()) &&
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly(['subject', 'title', 'description', 'dueEpochMillis', 'completed', 'reminderEnabled', 'updatedAt']);
+      }
+
+      // Exams & tests subcollection
+      match /exams/{examId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(examId);
+        allow create: if isOwner(userId) && isValidId(examId) &&
+          incoming().keys().hasAll(['subject', 'title', 'examType', 'dateEpochMillis', 'room', 'notes', 'prepCompleted', 'reminderEnabled', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['subject', 'title', 'examType', 'dateEpochMillis', 'room', 'notes', 'prepCompleted', 'reminderEnabled', 'createdAt', 'updatedAt']) &&
+          isValidExam(incoming());
+        allow update: if isOwner(userId) && isValidId(examId) &&
+          isValidExam(incoming()) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['subject', 'title', 'examType', 'dateEpochMillis', 'room', 'notes', 'prepCompleted', 'reminderEnabled', 'updatedAt']);
       }
 
       // Grades subcollection
@@ -278,12 +378,12 @@ service cloud.firestore {
         allow get, delete: if isOwner(userId) && isValidId(noteId);
         allow create: if isOwner(userId) && isValidId(noteId) &&
           incoming().keys().hasAll(['title', 'content', 'category', 'colorTag', 'pinned', 'checklistLines', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['title', 'content', 'category', 'colorTag', 'pinned', 'checklistLines', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['title', 'content', 'category', 'colorTag', 'pinned', 'checklistLines', 'linkedHomeworkId', 'linkedSubject', 'createdAt', 'updatedAt']) &&
           isValidNote(incoming());
         allow update: if isOwner(userId) && isValidId(noteId) &&
           isValidNote(incoming()) &&
           incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'category', 'colorTag', 'pinned', 'checklistLines', 'updatedAt']);
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'category', 'colorTag', 'pinned', 'checklistLines', 'linkedHomeworkId', 'linkedSubject', 'updatedAt']);
       }
 
       // Goals subcollection
@@ -312,6 +412,59 @@ service cloud.firestore {
           isValidCalendarEvent(incoming()) &&
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'startEpochMillis', 'endEpochMillis', 'category', 'reminderEnabled', 'updatedAt']);
+      }
+
+      // NEO AI Conversations subcollection
+      match /ai_conversations/{conversationId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(conversationId);
+        allow create: if isOwner(userId) && isValidId(conversationId) &&
+          incoming().keys().hasAll(['title', 'studyMode', 'linkedHomeworkId', 'lastModelId', 'preview', 'messageCount', 'lastActivityMillis', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['title', 'studyMode', 'linkedHomeworkId', 'lastModelId', 'preview', 'messageCount', 'lastActivityMillis', 'createdAt', 'updatedAt']) &&
+          isValidAiConversation(incoming());
+        allow update: if isOwner(userId) && isValidId(conversationId) &&
+          isValidAiConversation(incoming()) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'studyMode', 'linkedHomeworkId', 'lastModelId', 'preview', 'messageCount', 'lastActivityMillis', 'updatedAt']);
+      }
+
+      // NEO AI Messages subcollection
+      match /ai_messages/{messageId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(messageId);
+        allow create: if isOwner(userId) && isValidId(messageId) &&
+          incoming().keys().hasAll(['conversationId', 'role', 'text', 'modelId', 'studyMode', 'attachmentSummary', 'clientTimestampMillis', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['conversationId', 'role', 'text', 'modelId', 'studyMode', 'attachmentSummary', 'clientTimestampMillis', 'createdAt', 'updatedAt']) &&
+          isValidAiMessage(incoming());
+        allow update: if isOwner(userId) && isValidId(messageId) &&
+          isValidAiMessage(incoming()) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['text', 'modelId', 'studyMode', 'attachmentSummary', 'updatedAt']);
+      }
+
+      // NEO Memory Facts subcollection
+      match /memory_facts/{factId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(factId);
+        allow create: if isOwner(userId) && isValidId(factId) &&
+          incoming().keys().hasAll(['category', 'content', 'source', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['category', 'content', 'source', 'createdAt', 'updatedAt']) &&
+          isValidMemoryFact(incoming());
+        allow update: if isOwner(userId) && isValidId(factId) &&
+          isValidMemoryFact(incoming()) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['category', 'content', 'source', 'updatedAt']);
+      }
+
+      // NEO Memory Change Log subcollection
+      match /memory_logs/{logId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(logId);
+        allow create: if isOwner(userId) && isValidId(logId) &&
+          incoming().keys().hasAll(['action', 'summary', 'timestampMillis', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['action', 'summary', 'timestampMillis', 'createdAt', 'updatedAt']) &&
+          isValidMemoryLog(incoming());
+        allow update: if false;
       }
     }
   }

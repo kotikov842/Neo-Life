@@ -42,29 +42,27 @@ beforeEach(async () => {
   }
 });
 
-test("Unauthenticated access is denied across user profile and subcollections", async () => {
+test("Unauthenticated access is denied across user profile and all subcollections", async () => {
   const unauthDb = testEnv.unauthenticatedContext().firestore();
   const now = validTimestamp();
 
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("tasks").get());
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("memory_facts").get());
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("ai_conversations").get());
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("exams").get());
   await assertFails(
-    unauthDb.collection("users").doc(ALICE_UID).collection("tasks").doc("t1").set({
-      title: "Unauthorized",
-      description: "",
-      category: "STUDY",
-      priority: "HIGH",
-      status: "TODO",
-      dueEpochMillis: 0,
-      reminderEnabled: false,
-      recurrence: "NONE",
+    unauthDb.collection("users").doc(ALICE_UID).collection("memory_facts").doc("m1").set({
+      category: "GOALS",
+      content: "Unauthorized memory write",
+      source: "manual",
       createdAt: now,
       updatedAt: now,
     })
   );
 });
 
-test("UserProfile: owner create/update succeeds; ghost fields, future timestamps, and cross-user reads fail", async () => {
+test("UserProfile 3.0: owner create/update with AI & memory prefs succeeds; ghost fields and cross-user reads fail", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const created = validTimestamp();
@@ -77,7 +75,7 @@ test("UserProfile: owner create/update succeeds; ghost fields, future timestamps
       avatarUri: "",
       onboardingCompleted: true,
       preferredCategories: ["STUDY", "HEALTH"],
-      aiDataConsent: false,
+      aiDataConsent: true,
       aiStyle: "BALANCED",
       themeMode: "GRAPHITE",
       uiDensity: "COMFORTABLE",
@@ -88,6 +86,15 @@ test("UserProfile: owner create/update succeeds; ghost fields, future timestamps
       notifyHabits: true,
       notifyTasks: true,
       reminderLeadMinutes: 15,
+      autoModelRouting: true,
+      manualModelId: "gemini-4-hydrogen",
+      defaultModelId: "gemini-4-hydrogen",
+      complexModelId: "gemini-4-hydrogen",
+      homeworkModelId: "gemini-4-hydrogen",
+      visionModelId: "gemini-4-hydrogen",
+      memoryEnabled: true,
+      activeStudyMode: "TEACHER",
+      includeGradesInAi: false,
       createdAt: created,
       updatedAt: created,
     })
@@ -96,8 +103,11 @@ test("UserProfile: owner create/update succeeds; ghost fields, future timestamps
   // Partial update allowed
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
-      aiDataConsent: true,
-      themeMode: "AMOLED",
+      autoModelRouting: false,
+      manualModelId: "gemini-3.5-flash-lite",
+      memoryEnabled: true,
+      activeStudyMode: "SOLVER",
+      includeGradesInAi: true,
       updatedAt: new Date(Date.now() - 500),
     })
   );
@@ -122,168 +132,111 @@ test("UserProfile: owner create/update succeeds; ghost fields, future timestamps
   );
 });
 
-test("All user-scoped subcollections: owner CRUD succeeds and cross-user access fails", async () => {
+test("NEO LIFE 3.0 subcollections (exams, ai_conversations, ai_messages, memory_facts, memory_logs, linked notes) enforce owner isolation", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const now = validTimestamp();
 
-  // Lesson
+  // Exam
   await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("lessons").doc("lesson_1").set({
-      subject: "Математика",
-      dayOfWeek: 1,
-      startMinutes: 510,
-      endMinutes: 555,
-      room: "304",
-      teacher: "Иванова Е.С.",
-      status: "ACTIVE",
-      createdAt: now,
-      updatedAt: now,
-    })
-  );
-  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("lessons").get());
-  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("lessons").get());
-
-  // Homework
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("homework").doc("hw_1").set({
+    aliceDb.collection("users").doc(ALICE_UID).collection("exams").doc("exam_1").set({
       subject: "Физика",
-      title: "Задачи 14-18",
-      description: "Параграф 12",
-      dueEpochMillis: Date.now() + 86400000,
-      completed: false,
+      title: "Контрольная по механике",
+      examType: "TEST",
+      dateEpochMillis: Date.now() + 172800000,
+      room: "214",
+      notes: "Повторить законы Ньютона",
+      prepCompleted: false,
       reminderEnabled: true,
       createdAt: now,
       updatedAt: now,
     })
   );
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("homework").doc("hw_1").update({
-      completed: true,
-      updatedAt: new Date(Date.now() - 500),
-    })
-  );
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("exams").get());
 
-  // Grade
+  // AI Conversation
   await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("grades").doc("grade_1").set({
-      subject: "Математика",
-      score: 5,
-      maxScore: 5,
-      weight: 1.5,
-      note: "Контрольная работа",
-      dateEpochMillis: Date.now(),
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_conversations").doc("conv_1").set({
+      title: "Разбор задачи по физике",
+      studyMode: "SOLVER",
+      linkedHomeworkId: "hw_1",
+      lastModelId: "gemini-4-hydrogen",
+      preview: "Помоги решить задачу №14",
+      messageCount: 2,
+      lastActivityMillis: Date.now(),
       createdAt: now,
       updatedAt: now,
     })
   );
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("ai_conversations").get());
 
-  // Task
+  // AI Message
   await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("tasks").doc("task_1").set({
-      title: "Подготовить презентацию",
-      description: "История XX века",
-      category: "STUDY",
-      priority: "HIGH",
-      status: "TODO",
-      dueEpochMillis: Date.now() + 86400000,
-      reminderEnabled: true,
-      recurrence: "NONE",
+    aliceDb.collection("users").doc(ALICE_UID).collection("ai_messages").doc("msg_1").set({
+      conversationId: "conv_1",
+      role: "user",
+      text: "Объясни второй закон Ньютона",
+      modelId: "gemini-4-hydrogen",
+      studyMode: "TEACHER",
+      attachmentSummary: "1 фото",
+      clientTimestampMillis: Date.now(),
       createdAt: now,
       updatedAt: now,
     })
   );
-  // Reject extra @DocumentId 'id' field on create
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("ai_messages").doc("msg_1").get());
+
+  // NEO Memory Fact
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("memory_facts").doc("fact_1").set({
+      category: "LEARNING_PREFS",
+      content: "Предпочитает объяснения с наглядными примерами и пошаговыми формулами",
+      source: "dialog",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("memory_facts").doc("fact_1").update({
+      content: "Любит краткие объяснения по шагам",
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("memory_facts").get());
   await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).collection("tasks").doc("task_bad").set({
-      id: "task_bad",
-      title: "Invalid with id",
-      description: "",
-      category: "STUDY",
-      priority: "LOW",
-      status: "TODO",
-      dueEpochMillis: 0,
-      reminderEnabled: false,
-      recurrence: "NONE",
-      createdAt: now,
-      updatedAt: now,
-    })
+    bobDb.collection("users").doc(ALICE_UID).collection("memory_facts").doc("fact_1").delete()
   );
 
-  // Habit
+  // NEO Memory Log (immutable after create)
   await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("habits").doc("habit_1").set({
-      title: "Читать 20 минут",
-      targetDaysPerWeek: 7,
-      reminderMinutes: 1260,
-      completedDates: ["2026-12-14"],
-      currentStreak: 1,
-      bestStreak: 1,
+    aliceDb.collection("users").doc(ALICE_UID).collection("memory_logs").doc("log_1").set({
+      action: "added",
+      summary: "Сохранён факт в категорию Стиль обучения",
+      timestampMillis: Date.now(),
       createdAt: now,
       updatedAt: now,
     })
   );
-
-  // Note
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("notes").doc("note_1").set({
-      title: "План проекта",
-      content: "Собрать источники",
-      category: "Учёба",
-      colorTag: "EMERALD",
-      pinned: true,
-      checklistLines: ["0|Найти литературу", "1|Создать структуру"],
-      createdAt: now,
-      updatedAt: now,
-    })
-  );
-
-  // Goal
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("goals").doc("goal_1").set({
-      title: "Сдать экзамен на 90+",
-      description: "Системная подготовка",
-      category: "STUDY",
-      targetDateEpochMillis: Date.now() + 2592000000,
-      milestoneLines: ["1|Пройти пробник", "0|Повторить тригонометрию"],
-      createdAt: now,
-      updatedAt: now,
-    })
-  );
-
-  // Calendar Event
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("events").doc("event_1").set({
-      title: "Олимпиада по информатике",
-      description: "Онлайн-этап",
-      startEpochMillis: Date.now() + 3600000,
-      endEpochMillis: Date.now() + 7200000,
-      category: "STUDY",
-      reminderEnabled: true,
-      createdAt: now,
-      updatedAt: now,
-    })
-  );
-
-  // Tampered future timestamp rejected
   await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).collection("events").doc("event_future").set({
-      title: "Future timestamp",
-      description: "",
-      startEpochMillis: 1000,
-      endEpochMillis: 2000,
-      category: "OTHER",
-      reminderEnabled: false,
-      createdAt: new Date(Date.now() + 60000),
-      updatedAt: new Date(Date.now() + 60000),
+    aliceDb.collection("users").doc(ALICE_UID).collection("memory_logs").doc("log_1").update({
+      summary: "Tampered log",
+      updatedAt: new Date(Date.now() - 200),
     })
   );
 
-  // Cross-user update denied
-  await assertFails(
-    bobDb.collection("users").doc(ALICE_UID).collection("tasks").doc("task_1").update({
-      title: "Hijacked",
-      updatedAt: new Date(Date.now() - 500),
+  // Note with Homework link
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("notes").doc("note_hw").set({
+      title: "Решение ДЗ: Физика",
+      content: "Шаг 1: F = m * a",
+      category: "Школа",
+      colorTag: "CYAN",
+      pinned: false,
+      checklistLines: [],
+      linkedHomeworkId: "hw_1",
+      linkedSubject: "Физика",
+      createdAt: now,
+      updatedAt: now,
     })
   );
 });

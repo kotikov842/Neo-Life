@@ -39,7 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -52,6 +52,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.CalendarEventItem
+import com.example.data.ExamItem
+import com.example.data.ExamType
 import com.example.data.GoalItem
 import com.example.data.HabitItem
 import com.example.data.HomeworkItem
@@ -64,6 +66,7 @@ import com.example.ui.components.NeoGlassCard
 import com.example.ui.components.NeoScreenHeader
 import com.example.ui.components.NeoSectionHeader
 import com.example.ui.components.NeoStatusPill
+import com.example.ui.components.SmartSchoolLiveBanner
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalNeoColors
 import com.example.ui.theme.LocalNeoSpacing
@@ -74,6 +77,7 @@ fun HomeScreen(
     profile: UserProfile,
     lessons: List<Lesson>,
     homework: List<HomeworkItem>,
+    exams: List<ExamItem>,
     tasks: List<TaskItem>,
     habits: List<HabitItem>,
     goals: List<GoalItem>,
@@ -97,17 +101,10 @@ fun HomeScreen(
     val neo = LocalNeoColors.current
     val spacing = LocalNeoSpacing.current
 
-    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            nowMillis = System.currentTimeMillis()
-            delay(30_000L)
-        }
-    }
-
-    val todayMon1 = NeoDateUtils.currentDayOfWeekMon1()
-    val todayKey = NeoDateUtils.todayKey()
-    val nowMinutes = NeoDateUtils.currentMinutesOfDay()
+    val initialNowMillis = remember { System.currentTimeMillis() }
+    val todayMon1 = remember { NeoDateUtils.currentDayOfWeekMon1() }
+    val todayKey = remember { NeoDateUtils.todayKey() }
+    val nowMinutes = remember { NeoDateUtils.currentMinutesOfDay() }
 
     val lessonsToday = remember(lessons, todayMon1) {
         lessons.filter { it.dayOfWeek == todayMon1 }.sortedBy { it.startMinutes }
@@ -115,14 +112,18 @@ fun HomeScreen(
     val activeHomework = remember(homework) {
         homework.filter { !it.completed }.sortedBy { if (it.dueEpochMillis > 0L) it.dueEpochMillis else Long.MAX_VALUE }
     }
+    val upcomingExams = remember(exams, initialNowMillis) {
+        exams.filter { !it.prepCompleted && it.dateEpochMillis >= initialNowMillis - 86_400_000L }
+            .sortedBy { it.dateEpochMillis }
+    }
     val pendingTasks = remember(tasks) {
         tasks.filter { it.status != TaskStatus.DONE.name }.sortedByDescending { it.priority == "HIGH" }
     }
-    val upcomingEvents = remember(events, nowMillis) {
-        events.filter { it.endEpochMillis >= nowMillis }.sortedBy { it.startEpochMillis }
+    val upcomingEvents = remember(events, initialNowMillis) {
+        events.filter { it.endEpochMillis >= initialNowMillis }.sortedBy { it.startEpochMillis }
     }
-    val doneTasksCount = tasks.count { it.status == TaskStatus.DONE.name }
-    val doneHabitsToday = habits.count { it.completedDates.contains(todayKey) }
+    val doneTasksCount = remember(tasks) { tasks.count { it.status == TaskStatus.DONE.name } }
+    val doneHabitsToday = remember(habits, todayKey) { habits.count { it.completedDates.contains(todayKey) } }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -130,16 +131,16 @@ fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(spacing.sectionGap)
     ) {
         // Header with Greeting & NEO AI Entry
-        item {
+        item(key = "home_header", contentType = "header") {
             NeoScreenHeader(
                 title = "${NeoDateUtils.greetingRu()}, ${profile.displayName.ifBlank { "NEO" }}",
-                subtitle = NeoDateUtils.formatFullDateHeaderRu(nowMillis),
+                subtitle = NeoDateUtils.formatFullDateHeaderRu(initialNowMillis),
                 onOpenAi = onOpenAi
             )
         }
 
-        // Time Widget & Day Overview Card
-        item {
+        // Time Widget & Day Overview Card (clock ticks ONLY inside leaf composable)
+        item(key = "home_overview", contentType = "overview") {
             NeoGlassCard(
                 modifier = Modifier.padding(horizontal = 20.dp),
                 accentBorder = true
@@ -150,13 +151,7 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column {
-                        Text(
-                            text = NeoDateUtils.formatTimeRu(nowMillis),
-                            style = MaterialTheme.typography.displayLarge.copy(
-                                fontFamily = JetBrainsMonoFontFamily
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        HomeLiveClockText()
                         Text(
                             text = profile.gradeOrRole.ifBlank { "Персональный центр дня" },
                             style = MaterialTheme.typography.bodySmall,
@@ -174,6 +169,53 @@ fun HomeScreen(
                             text = "Задачи: $doneTasksCount/${tasks.size} • Привычки: $doneHabitsToday/${habits.size}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        // Isolated Live Smart School Timer Banner
+        if (lessonsToday.isNotEmpty()) {
+            item(key = "home_school_live", contentType = "live_school") {
+                SmartSchoolLiveBanner(
+                    lessons = lessons,
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                    onClick = onNavigateSchool
+                )
+            }
+        }
+
+        // Upcoming Exams quick alert
+        if (upcomingExams.isNotEmpty()) {
+            item(key = "home_exams", contentType = "exams") {
+                val nearest = upcomingExams.first()
+                NeoGlassCard(
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                    onClick = onNavigateSchool
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Ближайшая ${ExamType.fromRaw(nearest.examType).labelRu.lowercase()}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = neo.warning
+                            )
+                            Text(
+                                text = "${nearest.subject}: ${nearest.title}",
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        NeoStatusPill(
+                            text = NeoDateUtils.formatDateRu(nearest.dateEpochMillis),
+                            containerColor = neo.warningContainer,
+                            contentColor = neo.warning
                         )
                     }
                 }
@@ -632,6 +674,26 @@ fun HomeScreen(
             }
         }
     }
+}
+
+@Composable
+private fun HomeLiveClockText() {
+    var timeStr by remember { mutableStateOf(NeoDateUtils.formatTimeRu(System.currentTimeMillis())) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(15_000L)
+            val updated = NeoDateUtils.formatTimeRu(System.currentTimeMillis())
+            if (updated != timeStr) timeStr = updated
+        }
+    }
+    Text(
+        text = timeStr,
+        style = MaterialTheme.typography.displayLarge.copy(
+            fontFamily = JetBrainsMonoFontFamily,
+            fontFeatureSettings = "tnum"
+        ),
+        color = MaterialTheme.colorScheme.onSurface
+    )
 }
 
 @Composable

@@ -55,6 +55,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.BuildConfig
+import com.example.ai.GeminiModelCatalog
 import com.example.data.AiStyle
 import com.example.data.ThemeMode
 import com.example.data.UiDensity
@@ -68,7 +69,10 @@ import com.example.ui.theme.LocalNeoColors
 fun ProfileScreen(
     profile: UserProfile,
     userEmail: String,
+    memoryFactsCount: Int,
     onOpenAi: () -> Unit,
+    onOpenModelSelector: () -> Unit,
+    onOpenMemoryScreen: () -> Unit,
     onUpdateProfile: (UserProfile, String?) -> Unit,
     onExportJson: () -> String,
     onImportJson: (String) -> Unit,
@@ -318,15 +322,43 @@ fun ProfileScreen(
             }
         }
 
-        // NEO AI Settings
-        item {
+        // NEO AI 3.0 Settings, Models & NEO Memory
+        item(key = "profile_neo_ai") {
             NeoGlassCard(modifier = Modifier.padding(horizontal = 20.dp), aiAccent = true) {
-                Text("Настройки NEO AI", style = MaterialTheme.typography.titleMedium)
+                Text("NEO AI 3.0 и память", style = MaterialTheme.typography.titleMedium)
                 Spacer(modifier = Modifier.height(8.dp))
-                ProfileToggle("Разрешить доступ к данным NEO LIFE", profile.aiDataConsent) {
+                ProfileToggle("Разрешить доступ к расписанию, ДЗ и задачам", profile.aiDataConsent) {
                     onUpdateProfile(profile.copy(aiDataConsent = it), if (it) "Доступ NEO AI к данным включён" else "Доступ NEO AI отключён")
                 }
+                ProfileToggle("Учитывать оценки в ответах NEO AI", profile.includeGradesInAi) {
+                    onUpdateProfile(profile.copy(includeGradesInAi = it), if (it) "NEO AI учитывает оценки" else "Доступ к оценкам отключён")
+                }
+                ProfileToggle("Долговременная память NEO Memory", profile.memoryEnabled) {
+                    onUpdateProfile(profile.copy(memoryEnabled = it), if (it) "NEO Memory включена" else "NEO Memory отключена")
+                }
                 Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onOpenModelSelector,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("profile_open_models_btn")
+                ) {
+                    val label = if (profile.autoModelRouting) "Модели ИИ: Автовыбор Gemini"
+                    else "Модель ИИ: ${GeminiModelCatalog.findById(profile.manualModelId).displayName}"
+                    Text(label)
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onOpenMemoryScreen,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("profile_open_memory_btn")
+                ) {
+                    Text("Управление NEO Memory (фактов: $memoryFactsCount)")
+                }
+                Spacer(modifier = Modifier.height(10.dp))
                 Text("Стиль ответов:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(modifier = Modifier.height(6.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -344,7 +376,7 @@ fun ProfileScreen(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Очистить историю чата NEO AI")
+                    Text("Очистить текущий диалог NEO AI")
                 }
             }
         }

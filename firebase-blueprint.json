@@ -2,14 +2,14 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Personal profile, theme, AI privacy consent, and notification preferences for a NEO LIFE user.",
+      "description": "Personal profile, theme, AI model routing, NEO Memory settings, and notification preferences for a NEO LIFE 3.0 user.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Firebase Auth UID matching document ID" },
         "displayName": { "type": "string", "description": "User display name" },
         "gradeOrRole": { "type": "string", "description": "School grade or personal role" },
         "avatarUri": { "type": "string", "description": "Photo Picker URI or Google avatar URL" },
-        "onboardingCompleted": { "type": "boolean", "description": "Whether 7-step onboarding finished" },
+        "onboardingCompleted": { "type": "boolean", "description": "Whether onboarding finished" },
         "preferredCategories": { "type": "array", "description": "Selected task categories" },
         "aiDataConsent": { "type": "boolean", "description": "User permission for NEO AI to read NEO LIFE data" },
         "aiStyle": { "type": "string", "enum": ["BALANCED", "CONCISE", "DETAILED"] },
@@ -22,6 +22,15 @@
         "notifyHabits": { "type": "boolean" },
         "notifyTasks": { "type": "boolean" },
         "reminderLeadMinutes": { "type": "integer" },
+        "autoModelRouting": { "type": "boolean" },
+        "manualModelId": { "type": "string" },
+        "defaultModelId": { "type": "string" },
+        "complexModelId": { "type": "string" },
+        "homeworkModelId": { "type": "string" },
+        "visionModelId": { "type": "string" },
+        "memoryEnabled": { "type": "boolean" },
+        "activeStudyMode": { "type": "string", "enum": ["GENERAL", "TEACHER", "SOLVER", "HOMEWORK", "EXAM_PREP", "PLANNER"] },
+        "includeGradesInAi": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" }
       },
@@ -44,8 +53,8 @@
         "room": { "type": "string" },
         "teacher": { "type": "string" },
         "status": { "type": "string", "enum": ["ACTIVE", "CANCELLED"] },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["subject", "dayOfWeek", "startMinutes", "endMinutes", "room", "teacher", "status", "createdAt", "updatedAt"]
     },
@@ -60,10 +69,28 @@
         "dueEpochMillis": { "type": "integer" },
         "completed": { "type": "boolean" },
         "reminderEnabled": { "type": "boolean" },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["subject", "title", "description", "dueEpochMillis", "completed", "reminderEnabled", "createdAt", "updatedAt"]
+    },
+    "ExamItem": {
+      "title": "ExamItem",
+      "description": "School test, quiz, exam, or project deadline.",
+      "type": "object",
+      "properties": {
+        "subject": { "type": "string" },
+        "title": { "type": "string" },
+        "examType": { "type": "string", "enum": ["TEST", "QUIZ", "EXAM", "PROJECT"] },
+        "dateEpochMillis": { "type": "integer" },
+        "room": { "type": "string" },
+        "notes": { "type": "string" },
+        "prepCompleted": { "type": "boolean" },
+        "reminderEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["subject", "title", "examType", "dateEpochMillis", "room", "notes", "prepCompleted", "reminderEnabled", "createdAt", "updatedAt"]
     },
     "GradeItem": {
       "title": "GradeItem",
@@ -76,8 +103,8 @@
         "weight": { "type": "number" },
         "note": { "type": "string" },
         "dateEpochMillis": { "type": "integer" },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["subject", "score", "maxScore", "weight", "note", "dateEpochMillis", "createdAt", "updatedAt"]
     },
@@ -94,8 +121,8 @@
         "dueEpochMillis": { "type": "integer" },
         "reminderEnabled": { "type": "boolean" },
         "recurrence": { "type": "string", "enum": ["NONE", "DAILY", "WEEKDAYS", "WEEKLY"] },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["title", "description", "category", "priority", "status", "dueEpochMillis", "reminderEnabled", "recurrence", "createdAt", "updatedAt"]
     },
@@ -110,14 +137,14 @@
         "completedDates": { "type": "array" },
         "currentStreak": { "type": "integer" },
         "bestStreak": { "type": "integer" },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["title", "targetDaysPerWeek", "reminderMinutes", "completedDates", "currentStreak", "bestStreak", "createdAt", "updatedAt"]
     },
     "NoteItem": {
       "title": "NoteItem",
-      "description": "Note with optional checklist lines, color tag, category, and pin state.",
+      "description": "Note with optional checklist lines, color tag, category, pin state, and optional homework link.",
       "type": "object",
       "properties": {
         "title": { "type": "string" },
@@ -126,8 +153,10 @@
         "colorTag": { "type": "string", "enum": ["EMERALD", "MINT", "AMBER", "CORAL", "SLATE", "CYAN"] },
         "pinned": { "type": "boolean" },
         "checklistLines": { "type": "array" },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" }
+        "linkedHomeworkId": { "type": "string" },
+        "linkedSubject": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["title", "content", "category", "colorTag", "pinned", "checklistLines", "createdAt", "updatedAt"]
     },
@@ -141,8 +170,8 @@
         "category": { "type": "string", "enum": ["STUDY", "PERSONAL", "PROJECTS", "HEALTH", "OTHER"] },
         "targetDateEpochMillis": { "type": "integer" },
         "milestoneLines": { "type": "array" },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["title", "description", "category", "targetDateEpochMillis", "milestoneLines", "createdAt", "updatedAt"]
     },
@@ -157,10 +186,70 @@
         "endEpochMillis": { "type": "integer" },
         "category": { "type": "string", "enum": ["STUDY", "PERSONAL", "PROJECTS", "HEALTH", "OTHER"] },
         "reminderEnabled": { "type": "boolean" },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Submitted via FieldValue.serverTimestamp()" }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["title", "description", "startEpochMillis", "endEpochMillis", "category", "reminderEnabled", "createdAt", "updatedAt"]
+    },
+    "AiConversation": {
+      "title": "AiConversation",
+      "description": "Persisted NEO AI chat conversation thread metadata.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "studyMode": { "type": "string", "enum": ["GENERAL", "TEACHER", "SOLVER", "HOMEWORK", "EXAM_PREP", "PLANNER"] },
+        "linkedHomeworkId": { "type": "string" },
+        "lastModelId": { "type": "string" },
+        "preview": { "type": "string" },
+        "messageCount": { "type": "integer" },
+        "lastActivityMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "studyMode", "linkedHomeworkId", "lastModelId", "preview", "messageCount", "lastActivityMillis", "createdAt", "updatedAt"]
+    },
+    "AiStoredMessage": {
+      "title": "AiStoredMessage",
+      "description": "Individual message inside a NEO AI conversation.",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string" },
+        "role": { "type": "string", "enum": ["user", "assistant"] },
+        "text": { "type": "string" },
+        "modelId": { "type": "string" },
+        "studyMode": { "type": "string", "enum": ["GENERAL", "TEACHER", "SOLVER", "HOMEWORK", "EXAM_PREP", "PLANNER"] },
+        "attachmentSummary": { "type": "string" },
+        "clientTimestampMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["conversationId", "role", "text", "modelId", "studyMode", "attachmentSummary", "clientTimestampMillis", "createdAt", "updatedAt"]
+    },
+    "MemoryFact": {
+      "title": "MemoryFact",
+      "description": "User-confirmed long-term fact stored in NEO Memory.",
+      "type": "object",
+      "properties": {
+        "category": { "type": "string", "enum": ["PROFILE", "INTERESTS", "GOALS", "PROJECTS", "LEARNING_PREFS", "COMMUNICATION_PREFS", "USEFUL_CONTEXT"] },
+        "content": { "type": "string" },
+        "source": { "type": "string", "enum": ["dialog", "command", "manual"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["category", "content", "source", "createdAt", "updatedAt"]
+    },
+    "MemoryLogItem": {
+      "title": "MemoryLogItem",
+      "description": "Audit log entry for changes in NEO Memory.",
+      "type": "object",
+      "properties": {
+        "action": { "type": "string", "enum": ["added", "edited", "deleted", "cleared"] },
+        "summary": { "type": "string" },
+        "timestampMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["action", "summary", "timestampMillis", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -175,6 +264,10 @@
     "/users/{userId}/homework/{homeworkId}": {
       "schema": { "$ref": "#/entities/HomeworkItem" },
       "description": "User school homework items"
+    },
+    "/users/{userId}/exams/{examId}": {
+      "schema": { "$ref": "#/entities/ExamItem" },
+      "description": "User school exams, tests, and quizzes"
     },
     "/users/{userId}/grades/{gradeId}": {
       "schema": { "$ref": "#/entities/GradeItem" },
@@ -199,6 +292,22 @@
     "/users/{userId}/events/{eventId}": {
       "schema": { "$ref": "#/entities/CalendarEventItem" },
       "description": "User calendar events and plans"
+    },
+    "/users/{userId}/ai_conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/AiConversation" },
+      "description": "User NEO AI conversation threads"
+    },
+    "/users/{userId}/ai_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/AiStoredMessage" },
+      "description": "Messages belonging to user NEO AI conversations"
+    },
+    "/users/{userId}/memory_facts/{factId}": {
+      "schema": { "$ref": "#/entities/MemoryFact" },
+      "description": "Confirmed NEO Memory user facts"
+    },
+    "/users/{userId}/memory_logs/{logId}": {
+      "schema": { "$ref": "#/entities/MemoryLogItem" },
+      "description": "Change log of NEO Memory mutations"
     }
   }
 }

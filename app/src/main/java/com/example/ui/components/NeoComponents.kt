@@ -32,7 +32,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,17 +55,16 @@ fun NeoBackgroundBox(
 ) {
     val neo = LocalNeoColors.current
     val bg = MaterialTheme.colorScheme.background
-    Box(
-        modifier = modifier.background(
-            Brush.verticalGradient(
-                colorStops = arrayOf(
-                    0.0f to neo.topGlow,
-                    0.28f to bg,
-                    1.0f to bg
-                )
+    val bgBrush = remember(neo.topGlow, bg) {
+        Brush.verticalGradient(
+            colorStops = arrayOf(
+                0.0f to neo.topGlow,
+                0.28f to bg,
+                1.0f to bg
             )
         )
-    ) {
+    }
+    Box(modifier = modifier.background(bgBrush)) {
         content()
     }
 }
@@ -79,13 +80,14 @@ fun NeoGlassCard(
 ) {
     val neo = LocalNeoColors.current
     val spacing = LocalNeoSpacing.current
-    val shape = RoundedCornerShape(spacing.cardRadius)
+    val shape = remember(spacing.cardRadius) { RoundedCornerShape(spacing.cardRadius) }
     val borderColor = when {
         aiAccent -> neo.aiAccent.copy(alpha = 0.45f)
         accentBorder -> neo.glassBorderAccent
         else -> neo.glassBorder
     }
     val containerColor = if (aiAccent) neo.aiContainer.copy(alpha = 0.85f) else neo.glassSurface
+    val borderStroke = remember(borderColor) { BorderStroke(1.dp, borderColor) }
 
     Surface(
         modifier = modifier
@@ -93,7 +95,7 @@ fun NeoGlassCard(
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         shape = shape,
         color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
+        border = borderStroke,
         tonalElevation = 0.dp
     ) {
         Column(
@@ -105,30 +107,35 @@ fun NeoGlassCard(
     }
 }
 
+private val PillShape50 = RoundedCornerShape(50)
+
 @Composable
 fun NeoAiHeaderButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val neo = LocalNeoColors.current
-    val shape = RoundedCornerShape(50)
+    val bgBrush = remember(neo.aiContainer, neo.aiAccentSecondary) {
+        Brush.horizontalGradient(
+            listOf(
+                neo.aiContainer,
+                neo.aiAccentSecondary.copy(alpha = 0.25f)
+            )
+        )
+    }
+    val borderBrush = remember(neo.aiAccent, neo.aiAccentSecondary) {
+        Brush.horizontalGradient(listOf(neo.aiAccent, neo.aiAccentSecondary))
+    }
     Row(
         modifier = modifier
             .testTag("neo_ai_header_button")
             .minimumInteractiveComponentSize()
-            .clip(shape)
-            .background(
-                Brush.horizontalGradient(
-                    listOf(
-                        neo.aiContainer,
-                        neo.aiAccentSecondary.copy(alpha = 0.25f)
-                    )
-                )
-            )
+            .clip(PillShape50)
+            .background(bgBrush)
             .border(
                 width = 1.dp,
-                brush = Brush.horizontalGradient(listOf(neo.aiAccent, neo.aiAccentSecondary)),
-                shape = shape
+                brush = borderBrush,
+                shape = PillShape50
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 9.dp),
@@ -369,6 +376,7 @@ fun NeoStatusPill(
     }
 }
 
+@Immutable
 data class NeoBottomTab(
     val id: String,
     val label: String,

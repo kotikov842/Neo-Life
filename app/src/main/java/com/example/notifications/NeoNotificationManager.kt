@@ -204,6 +204,26 @@ class NeoNotificationScheduler(private val context: Context) {
         }
     }
 
+    fun scheduleReminder(
+        id: Int,
+        title: String,
+        message: String,
+        triggerAtMillis: Long,
+        channel: String = NeoNotificationChannels.CHANNEL_TASKS
+    ) {
+        NeoNotificationChannels.ensureChannels(context)
+        if (!hasNotificationPermission()) return
+        val now = System.currentTimeMillis()
+        if (triggerAtMillis <= now) return
+        scheduleAlarm(
+            requestCode = id,
+            triggerAtMillis = triggerAtMillis,
+            title = title,
+            body = message,
+            channel = channel
+        )
+    }
+
     private fun scheduleAlarm(
         requestCode: Int,
         triggerAtMillis: Long,

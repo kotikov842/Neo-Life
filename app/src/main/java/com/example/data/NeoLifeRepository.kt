@@ -88,12 +88,17 @@ class NeoLifeRepository(private val db: FirebaseFirestore) {
 
     fun observeLessons(): Flow<List<Lesson>> = observeSubcollection("lessons", Lesson::class.java)
     fun observeHomework(): Flow<List<HomeworkItem>> = observeSubcollection("homework", HomeworkItem::class.java)
+    fun observeExams(): Flow<List<ExamItem>> = observeSubcollection("exams", ExamItem::class.java)
     fun observeGrades(): Flow<List<GradeItem>> = observeSubcollection("grades", GradeItem::class.java)
     fun observeTasks(): Flow<List<TaskItem>> = observeSubcollection("tasks", TaskItem::class.java)
     fun observeHabits(): Flow<List<HabitItem>> = observeSubcollection("habits", HabitItem::class.java)
     fun observeNotes(): Flow<List<NoteItem>> = observeSubcollection("notes", NoteItem::class.java)
     fun observeGoals(): Flow<List<GoalItem>> = observeSubcollection("goals", GoalItem::class.java)
     fun observeEvents(): Flow<List<CalendarEventItem>> = observeSubcollection("events", CalendarEventItem::class.java)
+    fun observeAiConversations(): Flow<List<AiConversation>> = observeSubcollection("ai_conversations", AiConversation::class.java)
+    fun observeAiMessages(): Flow<List<AiStoredMessage>> = observeSubcollection("ai_messages", AiStoredMessage::class.java)
+    fun observeMemoryFacts(): Flow<List<MemoryFact>> = observeSubcollection("memory_facts", MemoryFact::class.java)
+    fun observeMemoryLogs(): Flow<List<MemoryLogItem>> = observeSubcollection("memory_logs", MemoryLogItem::class.java)
 
     suspend fun saveProfile(profile: UserProfile): Result<Unit> {
         var path = "users/unauthenticated"
@@ -107,51 +112,48 @@ class NeoLifeRepository(private val db: FirebaseFirestore) {
             val cleanAvatar = profile.avatarUri.trim().take(1000)
             val cleanCats = profile.preferredCategories.take(10)
             val lead = profile.reminderLeadMinutes.coerceIn(0, 180)
+            val manualModel = profile.manualModelId.trim().ifBlank { "gemini-4-hydrogen" }.take(80)
+            val defaultModel = profile.defaultModelId.trim().ifBlank { "gemini-4-hydrogen" }.take(80)
+            val complexModel = profile.complexModelId.trim().ifBlank { "gemini-4-hydrogen" }.take(80)
+            val homeworkModel = profile.homeworkModelId.trim().ifBlank { "gemini-4-hydrogen" }.take(80)
+            val visionModel = profile.visionModelId.trim().ifBlank { "gemini-4-hydrogen" }.take(80)
+
+            val commonFields = mapOf(
+                "displayName" to cleanName,
+                "gradeOrRole" to cleanGrade,
+                "avatarUri" to cleanAvatar,
+                "onboardingCompleted" to profile.onboardingCompleted,
+                "preferredCategories" to cleanCats,
+                "aiDataConsent" to profile.aiDataConsent,
+                "aiStyle" to AiStyle.fromRaw(profile.aiStyle).name,
+                "themeMode" to ThemeMode.fromRaw(profile.themeMode).name,
+                "uiDensity" to UiDensity.fromRaw(profile.uiDensity).name,
+                "notifyLessons" to profile.notifyLessons,
+                "notifyHomework" to profile.notifyHomework,
+                "notifyDeadlines" to profile.notifyDeadlines,
+                "notifyEvents" to profile.notifyEvents,
+                "notifyHabits" to profile.notifyHabits,
+                "notifyTasks" to profile.notifyTasks,
+                "reminderLeadMinutes" to lead,
+                "autoModelRouting" to profile.autoModelRouting,
+                "manualModelId" to manualModel,
+                "defaultModelId" to defaultModel,
+                "complexModelId" to complexModel,
+                "homeworkModelId" to homeworkModel,
+                "visionModelId" to visionModel,
+                "memoryEnabled" to profile.memoryEnabled,
+                "activeStudyMode" to StudyMode.fromRaw(profile.activeStudyMode).name,
+                "includeGradesInAi" to profile.includeGradesInAi,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
 
             if (existing.exists()) {
-                ref.update(
-                    mapOf(
-                        "displayName" to cleanName,
-                        "gradeOrRole" to cleanGrade,
-                        "avatarUri" to cleanAvatar,
-                        "onboardingCompleted" to profile.onboardingCompleted,
-                        "preferredCategories" to cleanCats,
-                        "aiDataConsent" to profile.aiDataConsent,
-                        "aiStyle" to AiStyle.fromRaw(profile.aiStyle).name,
-                        "themeMode" to ThemeMode.fromRaw(profile.themeMode).name,
-                        "uiDensity" to UiDensity.fromRaw(profile.uiDensity).name,
-                        "notifyLessons" to profile.notifyLessons,
-                        "notifyHomework" to profile.notifyHomework,
-                        "notifyDeadlines" to profile.notifyDeadlines,
-                        "notifyEvents" to profile.notifyEvents,
-                        "notifyHabits" to profile.notifyHabits,
-                        "notifyTasks" to profile.notifyTasks,
-                        "reminderLeadMinutes" to lead,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                ref.update(commonFields).await()
             } else {
                 ref.set(
-                    mapOf(
+                    commonFields + mapOf(
                         "userId" to uid,
-                        "displayName" to cleanName,
-                        "gradeOrRole" to cleanGrade,
-                        "avatarUri" to cleanAvatar,
-                        "onboardingCompleted" to profile.onboardingCompleted,
-                        "preferredCategories" to cleanCats,
-                        "aiDataConsent" to profile.aiDataConsent,
-                        "aiStyle" to AiStyle.fromRaw(profile.aiStyle).name,
-                        "themeMode" to ThemeMode.fromRaw(profile.themeMode).name,
-                        "uiDensity" to UiDensity.fromRaw(profile.uiDensity).name,
-                        "notifyLessons" to profile.notifyLessons,
-                        "notifyHomework" to profile.notifyHomework,
-                        "notifyDeadlines" to profile.notifyDeadlines,
-                        "notifyEvents" to profile.notifyEvents,
-                        "notifyHabits" to profile.notifyHabits,
-                        "notifyTasks" to profile.notifyTasks,
-                        "reminderLeadMinutes" to lead,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
+                        "createdAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
             }
@@ -199,6 +201,27 @@ class NeoLifeRepository(private val db: FirebaseFirestore) {
         updateSubdocFields("homework", id, mapOf("completed" to completed))
 
     suspend fun deleteHomework(id: String): Result<Unit> = deleteSubdoc("homework", id)
+
+    // --- EXAMS ---
+    suspend fun saveExam(exam: ExamItem): Result<Unit> = writeSubdoc(
+        collection = "exams",
+        docId = exam.id,
+        fields = mapOf(
+            "subject" to exam.subject.trim().take(100),
+            "title" to exam.title.trim().take(160),
+            "examType" to ExamType.fromRaw(exam.examType).name,
+            "dateEpochMillis" to exam.dateEpochMillis.coerceAtLeast(0L),
+            "room" to exam.room.trim().take(40),
+            "notes" to exam.notes.trim().take(1000),
+            "prepCompleted" to exam.prepCompleted,
+            "reminderEnabled" to exam.reminderEnabled
+        )
+    )
+
+    suspend fun toggleExamPrep(id: String, prepCompleted: Boolean): Result<Unit> =
+        updateSubdocFields("exams", id, mapOf("prepCompleted" to prepCompleted))
+
+    suspend fun deleteExam(id: String): Result<Unit> = deleteSubdoc("exams", id)
 
     // --- GRADES ---
     suspend fun saveGrade(grade: GradeItem): Result<Unit> = writeSubdoc(
@@ -281,11 +304,13 @@ class NeoLifeRepository(private val db: FirebaseFirestore) {
         docId = note.id,
         fields = mapOf(
             "title" to note.title.trim().take(160),
-            "content" to note.content.trim().take(5000),
+            "content" to note.content.trim().take(12000),
             "category" to note.category.trim().take(60),
             "colorTag" to NoteColorTag.fromRaw(note.colorTag).name,
             "pinned" to note.pinned,
-            "checklistLines" to note.checklistLines.take(100)
+            "checklistLines" to note.checklistLines.take(100),
+            "linkedHomeworkId" to note.linkedHomeworkId.trim().take(128),
+            "linkedSubject" to note.linkedSubject.trim().take(100)
         )
     )
 
@@ -334,6 +359,173 @@ class NeoLifeRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun deleteEvent(id: String): Result<Unit> = deleteSubdoc("events", id)
+
+    // --- AI CONVERSATIONS & MESSAGES ---
+    suspend fun createOrUpdateAiConversation(conversation: AiConversation): Result<String> {
+        var path = "users/unauthenticated/ai_conversations"
+        return try {
+            val uid = requireUserId()
+            val col = userDoc(uid).collection("ai_conversations")
+            val fields = mapOf(
+                "title" to conversation.title.trim().ifBlank { "Новый диалог" }.take(140),
+                "studyMode" to StudyMode.fromRaw(conversation.studyMode).name,
+                "linkedHomeworkId" to conversation.linkedHomeworkId.trim().take(128),
+                "lastModelId" to conversation.lastModelId.trim().ifBlank { "gemini-4-hydrogen" }.take(80),
+                "preview" to conversation.preview.trim().take(240),
+                "messageCount" to conversation.messageCount.coerceIn(0, 10000),
+                "lastActivityMillis" to conversation.lastActivityMillis.coerceAtLeast(0L)
+            )
+            if (conversation.id.isBlank()) {
+                val ref = col.document()
+                path = ref.path
+                ref.set(
+                    fields + mapOf(
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                Result.success(ref.id)
+            } else {
+                val ref = col.document(conversation.id)
+                path = ref.path
+                ref.update(fields + ("updatedAt" to FieldValue.serverTimestamp())).await()
+                Result.success(conversation.id)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveAiMessage(message: AiStoredMessage): Result<String> {
+        var path = "users/unauthenticated/ai_messages"
+        return try {
+            val uid = requireUserId()
+            val col = userDoc(uid).collection("ai_messages")
+            val ref = if (message.id.isBlank()) col.document() else col.document(message.id)
+            path = ref.path
+            val cleanText = message.text.trim().ifBlank { "…" }.take(20000)
+            val fields = mapOf(
+                "conversationId" to message.conversationId.trim().take(128),
+                "role" to if (message.role == "assistant") "assistant" else "user",
+                "text" to cleanText,
+                "modelId" to message.modelId.trim().take(80),
+                "studyMode" to StudyMode.fromRaw(message.studyMode).name,
+                "attachmentSummary" to message.attachmentSummary.trim().take(300),
+                "clientTimestampMillis" to message.clientTimestampMillis.coerceAtLeast(0L),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            ref.set(fields).await()
+            Result.success(ref.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteAiConversationWithMessages(
+        conversationId: String,
+        messageIds: List<String>
+    ): Result<Unit> {
+        var path = "users/unauthenticated/ai_conversations/$conversationId"
+        return try {
+            val uid = requireUserId()
+            val batch = db.batch()
+            val convRef = userDoc(uid).collection("ai_conversations").document(conversationId)
+            path = convRef.path
+            batch.delete(convRef)
+            messageIds.take(400).forEach { msgId ->
+                if (msgId.isNotBlank()) {
+                    batch.delete(userDoc(uid).collection("ai_messages").document(msgId))
+                }
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- NEO MEMORY ---
+    suspend fun saveMemoryFact(fact: MemoryFact): Result<Unit> {
+        val cleanContent = fact.content.trim().take(500)
+        if (cleanContent.length < 2) {
+            return Result.failure(IllegalArgumentException("Текст факта памяти слишком короткий"))
+        }
+        val cleanSource = if (fact.source in listOf("dialog", "command", "manual")) fact.source else "manual"
+        val res = writeSubdoc(
+            collection = "memory_facts",
+            docId = fact.id,
+            fields = mapOf(
+                "category" to MemoryCategory.fromRaw(fact.category).name,
+                "content" to cleanContent,
+                "source" to cleanSource
+            )
+        )
+        if (res.isSuccess) {
+            appendMemoryLog(
+                action = if (fact.id.isBlank()) "added" else "edited",
+                summary = "${MemoryCategory.fromRaw(fact.category).labelRu}: ${cleanContent.take(120)}"
+            )
+        }
+        return res
+    }
+
+    suspend fun deleteMemoryFact(fact: MemoryFact): Result<Unit> {
+        val res = deleteSubdoc("memory_facts", fact.id)
+        if (res.isSuccess) {
+            appendMemoryLog(
+                action = "deleted",
+                summary = "Удалено: ${fact.content.take(120)}"
+            )
+        }
+        return res
+    }
+
+    suspend fun clearAllMemoryFacts(facts: List<MemoryFact>): Result<Unit> {
+        var path = "users/unauthenticated/memory_facts"
+        return try {
+            val uid = requireUserId()
+            path = "users/$uid/memory_facts"
+            facts.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { f ->
+                    if (f.id.isNotBlank()) {
+                        batch.delete(userDoc(uid).collection("memory_facts").document(f.id))
+                    }
+                }
+                batch.commit().await()
+            }
+            appendMemoryLog("cleared", "Очищено фактов памяти: ${facts.size}")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun appendMemoryLog(action: String, summary: String): Result<Unit> {
+        val cleanAction = if (action in listOf("added", "edited", "deleted", "cleared")) action else "added"
+        return writeSubdoc(
+            collection = "memory_logs",
+            docId = "",
+            fields = mapOf(
+                "action" to cleanAction,
+                "summary" to summary.trim().ifBlank { "Изменение памяти" }.take(300),
+                "timestampMillis" to System.currentTimeMillis()
+            )
+        )
+    }
 
     // --- GENERIC HELPERS ---
     private suspend fun writeSubdoc(
@@ -410,21 +602,23 @@ class NeoLifeRepository(private val db: FirebaseFirestore) {
         }
     }
 
-    // --- JSON BACKUP EXPORT & IMPORT ---
+    // --- JSON BACKUP EXPORT & IMPORT (v3) ---
     fun buildBackupJson(
         profile: UserProfile?,
         lessons: List<Lesson>,
         homework: List<HomeworkItem>,
+        exams: List<ExamItem>,
         grades: List<GradeItem>,
         tasks: List<TaskItem>,
         habits: List<HabitItem>,
         notes: List<NoteItem>,
         goals: List<GoalItem>,
-        events: List<CalendarEventItem>
+        events: List<CalendarEventItem>,
+        memoryFacts: List<MemoryFact>
     ): String {
         val root = JSONObject()
         root.put("app", "NEO LIFE")
-        root.put("schemaVersion", 1)
+        root.put("schemaVersion", 3)
         root.put("exportedAtMillis", System.currentTimeMillis())
 
         profile?.let { p ->
@@ -435,6 +629,9 @@ class NeoLifeRepository(private val db: FirebaseFirestore) {
                 put("uiDensity", p.uiDensity)
                 put("aiStyle", p.aiStyle)
                 put("reminderLeadMinutes", p.reminderLeadMinutes)
+                put("autoModelRouting", p.autoModelRouting)
+                put("manualModelId", p.manualModelId)
+                put("memoryEnabled", p.memoryEnabled)
             })
         }
 
@@ -460,6 +657,21 @@ class NeoLifeRepository(private val db: FirebaseFirestore) {
                     put("description", it.description)
                     put("dueEpochMillis", it.dueEpochMillis)
                     put("completed", it.completed)
+                    put("reminderEnabled", it.reminderEnabled)
+                })
+            }
+        })
+
+        root.put("exams", JSONArray().apply {
+            exams.forEach {
+                put(JSONObject().apply {
+                    put("subject", it.subject)
+                    put("title", it.title)
+                    put("examType", it.examType)
+                    put("dateEpochMillis", it.dateEpochMillis)
+                    put("room", it.room)
+                    put("notes", it.notes)
+                    put("prepCompleted", it.prepCompleted)
                     put("reminderEnabled", it.reminderEnabled)
                 })
             }
@@ -513,6 +725,8 @@ class NeoLifeRepository(private val db: FirebaseFirestore) {
                     put("colorTag", it.colorTag)
                     put("pinned", it.pinned)
                     put("checklistLines", JSONArray(it.checklistLines))
+                    put("linkedHomeworkId", it.linkedHomeworkId)
+                    put("linkedSubject", it.linkedSubject)
                 })
             }
         })
@@ -538,6 +752,16 @@ class NeoLifeRepository(private val db: FirebaseFirestore) {
                     put("endEpochMillis", it.endEpochMillis)
                     put("category", it.category)
                     put("reminderEnabled", it.reminderEnabled)
+                })
+            }
+        })
+
+        root.put("memoryFacts", JSONArray().apply {
+            memoryFacts.forEach {
+                put(JSONObject().apply {
+                    put("category", it.category)
+                    put("content", it.content)
+                    put("source", it.source)
                 })
             }
         })
@@ -585,6 +809,29 @@ class NeoLifeRepository(private val db: FirebaseFirestore) {
                                 description = o.optString("description"),
                                 dueEpochMillis = o.optLong("dueEpochMillis", 0L),
                                 completed = o.optBoolean("completed", false),
+                                reminderEnabled = o.optBoolean("reminderEnabled", true)
+                            )
+                        )
+                        count++
+                    }
+                }
+            }
+
+            root.optJSONArray("exams")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val title = o.optString("title").trim()
+                    val subject = o.optString("subject").trim()
+                    if (title.isNotEmpty() && subject.isNotEmpty()) {
+                        saveExam(
+                            ExamItem(
+                                subject = subject,
+                                title = title,
+                                examType = o.optString("examType", ExamType.TEST.name),
+                                dateEpochMillis = o.optLong("dateEpochMillis", System.currentTimeMillis() + 86_400_000L),
+                                room = o.optString("room"),
+                                notes = o.optString("notes"),
+                                prepCompleted = o.optBoolean("prepCompleted", false),
                                 reminderEnabled = o.optBoolean("reminderEnabled", true)
                             )
                         )
@@ -675,7 +922,9 @@ class NeoLifeRepository(private val db: FirebaseFirestore) {
                             category = o.optString("category", "Личное"),
                             colorTag = o.optString("colorTag", NoteColorTag.EMERALD.name),
                             pinned = o.optBoolean("pinned", false),
-                            checklistLines = lines
+                            checklistLines = lines,
+                            linkedHomeworkId = o.optString("linkedHomeworkId"),
+                            linkedSubject = o.optString("linkedSubject")
                         )
                     )
                     count++
@@ -720,6 +969,23 @@ class NeoLifeRepository(private val db: FirebaseFirestore) {
                                 endEpochMillis = o.optLong("endEpochMillis", System.currentTimeMillis() + 3600000L),
                                 category = o.optString("category", TaskCategory.PERSONAL.name),
                                 reminderEnabled = o.optBoolean("reminderEnabled", true)
+                            )
+                        )
+                        count++
+                    }
+                }
+            }
+
+            root.optJSONArray("memoryFacts")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val content = o.optString("content").trim()
+                    if (content.length >= 2) {
+                        saveMemoryFact(
+                            MemoryFact(
+                                category = o.optString("category", MemoryCategory.USEFUL_CONTEXT.name),
+                                content = content,
+                                source = "manual"
                             )
                         )
                         count++

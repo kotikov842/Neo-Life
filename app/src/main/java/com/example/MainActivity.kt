@@ -1,11 +1,16 @@
 package com.example
 
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -49,6 +54,7 @@ import com.example.ai.NeoAiRepository
 import com.example.auth.signOutUser
 import com.example.data.LocalPreferencesStore
 import com.example.data.NeoLifeRepository
+import com.example.data.StudyMode
 import com.example.data.ThemeMode
 import com.example.data.UiDensity
 import com.example.data.UserProfile
@@ -61,7 +67,9 @@ import com.example.ui.components.NeoBottomTab
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CalendarScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.ModelSelectorScreen
 import com.example.ui.screens.NeoAiScreen
+import com.example.ui.screens.NeoMemoryScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.ProductivityHubScreen
 import com.example.ui.screens.ProfileScreen
@@ -73,6 +81,13 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 
+private enum class NeoOverlayScreen {
+    NONE,
+    NEO_AI,
+    MODEL_SELECTOR,
+    NEO_MEMORY
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -80,10 +95,24 @@ class MainActivity : ComponentActivity() {
         // STEP 1: Configure Firebase App Check with launch intent BEFORE UI, ViewModels, or Firebase operations.
         configureAppCheck(this, intent)
         NeoNotificationChannels.ensureChannels(this)
+        configureAdaptiveHighRefreshRate()
         enableEdgeToEdge()
 
         setContent {
             NeoLifeAppRoot()
+        }
+    }
+
+    /**
+     * Enables Android 15+ Adaptive Refresh Rate (ARR) touch boost while respecting system power
+     * savings and thermal throttling (never forces 120 Hz against OS/user settings).
+     */
+    private fun configureAdaptiveHighRefreshRate() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            runCatching {
+                window.setFrameRateBoostOnTouchEnabled(true)
+                window.setFrameRatePowerSavingsBalanced(true)
+            }
         }
     }
 }
@@ -164,6 +193,12 @@ private fun NeoLifeAppRoot() {
     }
 }
 
+/**
+ * Scoped shell for 120 Hz performance:
+ * Only profileState and snackbarMessage are collected here. All feature collections and AI streams
+ * are collected inside their respective leaf route composables so streaming or task edits never
+ * recompose the root Scaffold or bottom bar!
+ */
 @Composable
 private fun NeoLifeAuthenticatedShell(
     viewModel: NeoLifeViewModel,
@@ -171,44 +206,19 @@ private fun NeoLifeAuthenticatedShell(
     fallbackDensity: String,
     onSignedOut: () -> Unit
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
-
     val profileState by viewModel.profileState.collectAsStateWithLifecycle()
-    val lessonsState by viewModel.lessonsState.collectAsStateWithLifecycle()
-    val homeworkState by viewModel.homeworkState.collectAsStateWithLifecycle()
-    val gradesState by viewModel.gradesState.collectAsStateWithLifecycle()
-    val tasksState by viewModel.tasksState.collectAsStateWithLifecycle()
-    val habitsState by viewModel.habitsState.collectAsStateWithLifecycle()
-    val notesState by viewModel.notesState.collectAsStateWithLifecycle()
-    val goalsState by viewModel.goalsState.collectAsStateWithLifecycle()
-    val eventsState by viewModel.eventsState.collectAsStateWithLifecycle()
-
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
-    val chatMessages by viewModel.chatMessages.collectAsStateWithLifecycle()
-    val aiChatState by viewModel.aiChatState.collectAsStateWithLifecycle()
-    val dailyAiRec by viewModel.dailyRecommendation.collectAsStateWithLifecycle()
-    val dailyRecLoading by viewModel.dailyRecLoading.collectAsStateWithLifecycle()
-    val dailyRecError by viewModel.dailyRecError.collectAsStateWithLifecycle()
 
     val loadedProfile = (profileState as? DataLoadState.Success)?.data
-    val activeProfile = loadedProfile ?: UserProfile(
-        userId = viewModel.userId,
-        displayName = viewModel.initialDisplayName,
-        avatarUri = viewModel.initialPhotoUrl,
-        themeMode = fallbackTheme,
-        uiDensity = fallbackDensity
-    )
-
-    val lessons = (lessonsState as? DataLoadState.Success)?.data.orEmpty()
-    val homework = (homeworkState as? DataLoadState.Success)?.data.orEmpty()
-    val grades = (gradesState as? DataLoadState.Success)?.data.orEmpty()
-    val tasks = (tasksState as? DataLoadState.Success)?.data.orEmpty()
-    val habits = (habitsState as? DataLoadState.Success)?.data.orEmpty()
-    val notes = (notesState as? DataLoadState.Success)?.data.orEmpty()
-    val goals = (goalsState as? DataLoadState.Success)?.data.orEmpty()
-    val events = (eventsState as? DataLoadState.Success)?.data.orEmpty()
+    val activeProfile = remember(loadedProfile, fallbackTheme, fallbackDensity) {
+        loadedProfile ?: UserProfile(
+            userId = viewModel.userId,
+            displayName = viewModel.initialDisplayName,
+            avatarUri = viewModel.initialPhotoUrl,
+            themeMode = fallbackTheme,
+            uiDensity = fallbackDensity
+        )
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(snackbarMessage) {
@@ -221,13 +231,14 @@ private fun NeoLifeAuthenticatedShell(
     var selectedNavTab by remember { mutableStateOf("home") }
     var tasksHubTab by remember { mutableIntStateOf(0) }
     var schoolSubTab by remember { mutableIntStateOf(0) }
-    var openAiOverlay by remember { mutableStateOf(false) }
+    var overlayScreen by remember { mutableStateOf(NeoOverlayScreen.NONE) }
+    var overlayReturnTarget by remember { mutableStateOf(NeoOverlayScreen.NONE) }
 
     var tasksCreateSignal by remember { mutableIntStateOf(0) }
     var schoolAddHwSignal by remember { mutableIntStateOf(0) }
     var calendarAddEventSignal by remember { mutableIntStateOf(0) }
 
-    BackHandler(enabled = !openAiOverlay && selectedNavTab != "home") {
+    BackHandler(enabled = overlayScreen == NeoOverlayScreen.NONE && selectedNavTab != "home") {
         selectedNavTab = "home"
     }
 
@@ -252,158 +263,149 @@ private fun NeoLifeAuthenticatedShell(
                             viewModel.completeOnboarding(finalProfile, initLessons, initHabits)
                         }
                     )
-                } else if (openAiOverlay) {
-                    NeoAiScreen(
-                        messages = chatMessages,
-                        chatState = aiChatState,
-                        aiDataConsent = activeProfile.aiDataConsent,
-                        onToggleDataConsent = { consent ->
-                            viewModel.saveProfile(
-                                activeProfile.copy(aiDataConsent = consent),
-                                feedback = if (consent) "Доступ NEO AI к данным включён" else "Доступ NEO AI к данным отключён"
-                            )
-                        },
-                        onSendMessage = viewModel::sendAiMessage,
-                        onClearChat = viewModel::clearAiChat,
-                        onClose = { openAiOverlay = false }
-                    )
                 } else {
-                    NeoBackgroundBox(modifier = Modifier.fillMaxSize()) {
-                        Scaffold(
-                            containerColor = Color.Transparent,
-                            snackbarHost = { SnackbarHost(snackbarHostState) },
-                            bottomBar = {
-                                NeoBottomNavBar(
-                                    tabs = BOTTOM_TABS,
-                                    selectedId = selectedNavTab,
-                                    onSelect = { selectedNavTab = it }
-                                )
-                            }
-                        ) { innerPadding ->
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .statusBarsPadding()
-                                    .padding(bottom = innerPadding.calculateBottomPadding() * 0f)
-                            ) {
-                                AnimatedContent(
-                                    targetState = selectedNavTab,
-                                    label = "mainTabTransition"
-                                ) { tab ->
-                                    when (tab) {
-                                        "home" -> HomeScreen(
-                                            profile = activeProfile,
-                                            lessons = lessons,
-                                            homework = homework,
-                                            tasks = tasks,
-                                            habits = habits,
-                                            goals = goals,
-                                            events = events,
-                                            dailyAiRec = dailyAiRec,
-                                            dailyRecLoading = dailyRecLoading,
-                                            dailyRecError = dailyRecError,
-                                            onRefreshAiRec = viewModel::refreshDailyAiRecommendation,
-                                            onOpenAi = { openAiOverlay = true },
-                                            onNavigateSchool = {
-                                                schoolSubTab = 0
-                                                selectedNavTab = "school"
+                    when (overlayScreen) {
+                        NeoOverlayScreen.NEO_AI -> {
+                            NeoAiOverlayRoute(
+                                viewModel = viewModel,
+                                profile = activeProfile,
+                                onOpenModelSelector = {
+                                    overlayReturnTarget = NeoOverlayScreen.NEO_AI
+                                    overlayScreen = NeoOverlayScreen.MODEL_SELECTOR
+                                },
+                                onOpenMemoryScreen = {
+                                    overlayReturnTarget = NeoOverlayScreen.NEO_AI
+                                    overlayScreen = NeoOverlayScreen.NEO_MEMORY
+                                },
+                                onClose = { overlayScreen = NeoOverlayScreen.NONE }
+                            )
+                        }
+
+                        NeoOverlayScreen.MODEL_SELECTOR -> {
+                            ModelSelectorScreen(
+                                profile = activeProfile,
+                                onSaveSettings = viewModel::updateAiModelSettings,
+                                onClose = { overlayScreen = overlayReturnTarget }
+                            )
+                        }
+
+                        NeoOverlayScreen.NEO_MEMORY -> {
+                            NeoMemoryOverlayRoute(
+                                viewModel = viewModel,
+                                profile = activeProfile,
+                                onClose = { overlayScreen = overlayReturnTarget }
+                            )
+                        }
+
+                        NeoOverlayScreen.NONE -> {
+                            NeoBackgroundBox(modifier = Modifier.fillMaxSize()) {
+                                Scaffold(
+                                    containerColor = Color.Transparent,
+                                    snackbarHost = { SnackbarHost(snackbarHostState) },
+                                    bottomBar = {
+                                        NeoBottomNavBar(
+                                            tabs = BOTTOM_TABS,
+                                            selectedId = selectedNavTab,
+                                            onSelect = { selectedNavTab = it }
+                                        )
+                                    }
+                                ) { innerPadding ->
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .statusBarsPadding()
+                                            .padding(bottom = innerPadding.calculateBottomPadding() * 0f)
+                                    ) {
+                                        AnimatedContent(
+                                            targetState = selectedNavTab,
+                                            transitionSpec = {
+                                                fadeIn(tween(140)) togetherWith fadeOut(tween(110))
                                             },
-                                            onNavigateTasksHub = { subIdx ->
-                                                tasksHubTab = subIdx
-                                                selectedNavTab = "tasks"
-                                            },
-                                            onNavigateCalendar = { selectedNavTab = "calendar" },
-                                            onToggleHomework = viewModel::toggleHomework,
-                                            onToggleTask = viewModel::cycleTaskStatus,
-                                            onToggleHabitToday = { viewModel.toggleHabitForDate(it) },
-                                            onQuickAddTask = {
-                                                tasksHubTab = 0
-                                                tasksCreateSignal += 1
-                                                selectedNavTab = "tasks"
-                                            },
-                                            onQuickAddHomework = {
-                                                schoolSubTab = 1
-                                                schoolAddHwSignal += 1
-                                                selectedNavTab = "school"
-                                            },
-                                            onQuickAddNote = {
-                                                tasksHubTab = 2
-                                                tasksCreateSignal += 1
-                                                selectedNavTab = "tasks"
-                                            },
-                                            onQuickAddEvent = {
-                                                calendarAddEventSignal += 1
-                                                selectedNavTab = "calendar"
+                                            label = "mainTabTransition"
+                                        ) { tab ->
+                                            when (tab) {
+                                                "home" -> HomeTabRoute(
+                                                    viewModel = viewModel,
+                                                    profile = activeProfile,
+                                                    onOpenAi = { overlayScreen = NeoOverlayScreen.NEO_AI },
+                                                    onNavigateSchool = {
+                                                        schoolSubTab = 0
+                                                        selectedNavTab = "school"
+                                                    },
+                                                    onNavigateTasksHub = { subIdx ->
+                                                        tasksHubTab = subIdx
+                                                        selectedNavTab = "tasks"
+                                                    },
+                                                    onNavigateCalendar = { selectedNavTab = "calendar" },
+                                                    onQuickAddTask = {
+                                                        tasksHubTab = 0
+                                                        tasksCreateSignal += 1
+                                                        selectedNavTab = "tasks"
+                                                    },
+                                                    onQuickAddHomework = {
+                                                        schoolSubTab = 1
+                                                        schoolAddHwSignal += 1
+                                                        selectedNavTab = "school"
+                                                    },
+                                                    onQuickAddNote = {
+                                                        tasksHubTab = 2
+                                                        tasksCreateSignal += 1
+                                                        selectedNavTab = "tasks"
+                                                    },
+                                                    onQuickAddEvent = {
+                                                        calendarAddEventSignal += 1
+                                                        selectedNavTab = "calendar"
+                                                    }
+                                                )
+
+                                                "school" -> SchoolTabRoute(
+                                                    viewModel = viewModel,
+                                                    initialSubTab = schoolSubTab,
+                                                    openAddHomeworkSignal = schoolAddHwSignal,
+                                                    onOpenAi = { overlayScreen = NeoOverlayScreen.NEO_AI },
+                                                    onOpenHomeworkAgent = { hw ->
+                                                        viewModel.openHomeworkAgent(hw)
+                                                        overlayScreen = NeoOverlayScreen.NEO_AI
+                                                    },
+                                                    onOpenExamPrepAi = { exam ->
+                                                        viewModel.startNewAiConversation(StudyMode.EXAM_PREP)
+                                                        overlayScreen = NeoOverlayScreen.NEO_AI
+                                                        viewModel.sendAiMessage(
+                                                            "Помоги подготовиться к ${exam.subject}: «${exam.title}» (${exam.notes.ifBlank { "основные темы и формулы" }}). Составь план повторения и 5 тренировочных вопросов."
+                                                        )
+                                                    }
+                                                )
+
+                                                "tasks" -> TasksTabRoute(
+                                                    viewModel = viewModel,
+                                                    selectedTab = tasksHubTab,
+                                                    onSelectTab = { tasksHubTab = it },
+                                                    openCreateSignal = tasksCreateSignal,
+                                                    onOpenAi = { overlayScreen = NeoOverlayScreen.NEO_AI }
+                                                )
+
+                                                "calendar" -> CalendarTabRoute(
+                                                    viewModel = viewModel,
+                                                    openAddEventSignal = calendarAddEventSignal,
+                                                    onOpenAi = { overlayScreen = NeoOverlayScreen.NEO_AI }
+                                                )
+
+                                                else -> ProfileTabRoute(
+                                                    viewModel = viewModel,
+                                                    profile = activeProfile,
+                                                    onOpenAi = { overlayScreen = NeoOverlayScreen.NEO_AI },
+                                                    onOpenModelSelector = {
+                                                        overlayReturnTarget = NeoOverlayScreen.NONE
+                                                        overlayScreen = NeoOverlayScreen.MODEL_SELECTOR
+                                                    },
+                                                    onOpenMemoryScreen = {
+                                                        overlayReturnTarget = NeoOverlayScreen.NONE
+                                                        overlayScreen = NeoOverlayScreen.NEO_MEMORY
+                                                    },
+                                                    onSignedOut = onSignedOut
+                                                )
                                             }
-                                        )
-
-                                        "school" -> SchoolScreen(
-                                            lessons = lessons,
-                                            homework = homework,
-                                            grades = grades,
-                                            portalConnector = viewModel.schoolPortalConnector,
-                                            initialSubTab = schoolSubTab,
-                                            openAddHomeworkSignal = schoolAddHwSignal,
-                                            onOpenAi = { openAiOverlay = true },
-                                            onSaveLesson = viewModel::saveLesson,
-                                            onDeleteLesson = viewModel::deleteLesson,
-                                            onSaveHomework = viewModel::saveHomework,
-                                            onToggleHomework = viewModel::toggleHomework,
-                                            onDeleteHomework = viewModel::deleteHomework,
-                                            onSaveGrade = viewModel::saveGrade,
-                                            onDeleteGrade = viewModel::deleteGrade
-                                        )
-
-                                        "tasks" -> ProductivityHubScreen(
-                                            selectedTab = tasksHubTab,
-                                            onSelectTab = { tasksHubTab = it },
-                                            openCreateSignal = tasksCreateSignal,
-                                            tasks = tasks,
-                                            habits = habits,
-                                            notes = notes,
-                                            goals = goals,
-                                            onOpenAi = { openAiOverlay = true },
-                                            onSaveTask = viewModel::saveTask,
-                                            onCycleTaskStatus = viewModel::cycleTaskStatus,
-                                            onDeleteTask = viewModel::deleteTask,
-                                            onSaveHabit = viewModel::saveHabit,
-                                            onToggleHabitDate = viewModel::toggleHabitForDate,
-                                            onDeleteHabit = viewModel::deleteHabit,
-                                            onSaveNote = viewModel::saveNote,
-                                            onToggleNotePin = viewModel::toggleNotePin,
-                                            onToggleNoteCheck = viewModel::toggleNoteChecklistLine,
-                                            onDeleteNote = viewModel::deleteNote,
-                                            onSaveGoal = viewModel::saveGoal,
-                                            onToggleGoalMilestone = viewModel::toggleGoalMilestone,
-                                            onDeleteGoal = viewModel::deleteGoal
-                                        )
-
-                                        "calendar" -> CalendarScreen(
-                                            lessons = lessons,
-                                            homework = homework,
-                                            tasks = tasks,
-                                            goals = goals,
-                                            events = events,
-                                            openAddEventSignal = calendarAddEventSignal,
-                                            onOpenAi = { openAiOverlay = true },
-                                            onSaveEvent = viewModel::saveEvent,
-                                            onDeleteEvent = viewModel::deleteEvent
-                                        )
-
-                                        else -> ProfileScreen(
-                                            profile = activeProfile,
-                                            userEmail = viewModel.userEmail,
-                                            onOpenAi = { openAiOverlay = true },
-                                            onUpdateProfile = { updated, msg -> viewModel.saveProfile(updated, msg) },
-                                            onExportJson = viewModel::buildBackupJson,
-                                            onImportJson = viewModel::importBackupJson,
-                                            onClearAiChat = viewModel::clearAiChat,
-                                            onReopenOnboarding = viewModel::reopenOnboarding,
-                                            onSignOut = {
-                                                onSignedOut()
-                                                signOutUser(credentialManager, scope)
-                                            }
-                                        )
+                                        }
                                     }
                                 }
                             }
@@ -413,4 +415,293 @@ private fun NeoLifeAuthenticatedShell(
             }
         }
     }
+}
+
+@Composable
+private fun HomeTabRoute(
+    viewModel: NeoLifeViewModel,
+    profile: UserProfile,
+    onOpenAi: () -> Unit,
+    onNavigateSchool: () -> Unit,
+    onNavigateTasksHub: (Int) -> Unit,
+    onNavigateCalendar: () -> Unit,
+    onQuickAddTask: () -> Unit,
+    onQuickAddHomework: () -> Unit,
+    onQuickAddNote: () -> Unit,
+    onQuickAddEvent: () -> Unit
+) {
+    val lessonsState by viewModel.lessonsState.collectAsStateWithLifecycle()
+    val homeworkState by viewModel.homeworkState.collectAsStateWithLifecycle()
+    val examsState by viewModel.examsState.collectAsStateWithLifecycle()
+    val tasksState by viewModel.tasksState.collectAsStateWithLifecycle()
+    val habitsState by viewModel.habitsState.collectAsStateWithLifecycle()
+    val goalsState by viewModel.goalsState.collectAsStateWithLifecycle()
+    val eventsState by viewModel.eventsState.collectAsStateWithLifecycle()
+    val dailyAiRec by viewModel.dailyRecommendation.collectAsStateWithLifecycle()
+    val dailyRecLoading by viewModel.dailyRecLoading.collectAsStateWithLifecycle()
+    val dailyRecError by viewModel.dailyRecError.collectAsStateWithLifecycle()
+
+    HomeScreen(
+        profile = profile,
+        lessons = (lessonsState as? DataLoadState.Success)?.data.orEmpty(),
+        homework = (homeworkState as? DataLoadState.Success)?.data.orEmpty(),
+        exams = (examsState as? DataLoadState.Success)?.data.orEmpty(),
+        tasks = (tasksState as? DataLoadState.Success)?.data.orEmpty(),
+        habits = (habitsState as? DataLoadState.Success)?.data.orEmpty(),
+        goals = (goalsState as? DataLoadState.Success)?.data.orEmpty(),
+        events = (eventsState as? DataLoadState.Success)?.data.orEmpty(),
+        dailyAiRec = dailyAiRec,
+        dailyRecLoading = dailyRecLoading,
+        dailyRecError = dailyRecError,
+        onRefreshAiRec = viewModel::refreshDailyAiRecommendation,
+        onOpenAi = onOpenAi,
+        onNavigateSchool = onNavigateSchool,
+        onNavigateTasksHub = onNavigateTasksHub,
+        onNavigateCalendar = onNavigateCalendar,
+        onToggleHomework = viewModel::toggleHomework,
+        onToggleTask = viewModel::cycleTaskStatus,
+        onToggleHabitToday = { viewModel.toggleHabitForDate(it) },
+        onQuickAddTask = onQuickAddTask,
+        onQuickAddHomework = onQuickAddHomework,
+        onQuickAddNote = onQuickAddNote,
+        onQuickAddEvent = onQuickAddEvent
+    )
+}
+
+@Composable
+private fun SchoolTabRoute(
+    viewModel: NeoLifeViewModel,
+    initialSubTab: Int,
+    openAddHomeworkSignal: Int,
+    onOpenAi: () -> Unit,
+    onOpenHomeworkAgent: (com.example.data.HomeworkItem) -> Unit,
+    onOpenExamPrepAi: (com.example.data.ExamItem) -> Unit
+) {
+    val context = LocalContext.current
+    val lessonsState by viewModel.lessonsState.collectAsStateWithLifecycle()
+    val homeworkState by viewModel.homeworkState.collectAsStateWithLifecycle()
+    val examsState by viewModel.examsState.collectAsStateWithLifecycle()
+    val gradesState by viewModel.gradesState.collectAsStateWithLifecycle()
+    val diaryImportState by viewModel.diaryImportState.collectAsStateWithLifecycle()
+
+    SchoolScreen(
+        lessons = (lessonsState as? DataLoadState.Success)?.data.orEmpty(),
+        homework = (homeworkState as? DataLoadState.Success)?.data.orEmpty(),
+        exams = (examsState as? DataLoadState.Success)?.data.orEmpty(),
+        grades = (gradesState as? DataLoadState.Success)?.data.orEmpty(),
+        portalConnector = viewModel.schoolPortalConnector,
+        diaryImportState = diaryImportState,
+        initialSubTab = initialSubTab,
+        openAddHomeworkSignal = openAddHomeworkSignal,
+        onOpenAi = onOpenAi,
+        onOpenHomeworkAgent = onOpenHomeworkAgent,
+        onOpenExamPrepAi = onOpenExamPrepAi,
+        onParseDiaryScreenshots = { uris -> viewModel.parseDiaryScreenshots(context, uris) },
+        onParseDiaryFile = viewModel::parseDiaryFile,
+        onCommitDiaryImport = viewModel::commitDiaryImport,
+        onDismissDiaryImport = viewModel::dismissDiaryImport,
+        onSaveLesson = viewModel::saveLesson,
+        onDeleteLesson = viewModel::deleteLesson,
+        onSaveHomework = viewModel::saveHomework,
+        onToggleHomework = viewModel::toggleHomework,
+        onDeleteHomework = viewModel::deleteHomework,
+        onSaveExam = viewModel::saveExam,
+        onToggleExamPrep = viewModel::toggleExamPrep,
+        onDeleteExam = viewModel::deleteExam,
+        onSaveGrade = viewModel::saveGrade,
+        onDeleteGrade = viewModel::deleteGrade
+    )
+}
+
+@Composable
+private fun TasksTabRoute(
+    viewModel: NeoLifeViewModel,
+    selectedTab: Int,
+    onSelectTab: (Int) -> Unit,
+    openCreateSignal: Int,
+    onOpenAi: () -> Unit
+) {
+    val tasksState by viewModel.tasksState.collectAsStateWithLifecycle()
+    val habitsState by viewModel.habitsState.collectAsStateWithLifecycle()
+    val notesState by viewModel.notesState.collectAsStateWithLifecycle()
+    val goalsState by viewModel.goalsState.collectAsStateWithLifecycle()
+
+    ProductivityHubScreen(
+        selectedTab = selectedTab,
+        onSelectTab = onSelectTab,
+        openCreateSignal = openCreateSignal,
+        tasks = (tasksState as? DataLoadState.Success)?.data.orEmpty(),
+        habits = (habitsState as? DataLoadState.Success)?.data.orEmpty(),
+        notes = (notesState as? DataLoadState.Success)?.data.orEmpty(),
+        goals = (goalsState as? DataLoadState.Success)?.data.orEmpty(),
+        onOpenAi = onOpenAi,
+        onSaveTask = viewModel::saveTask,
+        onCycleTaskStatus = viewModel::cycleTaskStatus,
+        onDeleteTask = viewModel::deleteTask,
+        onSaveHabit = viewModel::saveHabit,
+        onToggleHabitDate = viewModel::toggleHabitForDate,
+        onDeleteHabit = viewModel::deleteHabit,
+        onSaveNote = { viewModel.saveNote(it) },
+        onToggleNotePin = viewModel::toggleNotePin,
+        onToggleNoteCheck = viewModel::toggleNoteChecklistLine,
+        onDeleteNote = viewModel::deleteNote,
+        onSaveGoal = viewModel::saveGoal,
+        onToggleGoalMilestone = viewModel::toggleGoalMilestone,
+        onDeleteGoal = viewModel::deleteGoal
+    )
+}
+
+@Composable
+private fun CalendarTabRoute(
+    viewModel: NeoLifeViewModel,
+    openAddEventSignal: Int,
+    onOpenAi: () -> Unit
+) {
+    val lessonsState by viewModel.lessonsState.collectAsStateWithLifecycle()
+    val homeworkState by viewModel.homeworkState.collectAsStateWithLifecycle()
+    val tasksState by viewModel.tasksState.collectAsStateWithLifecycle()
+    val goalsState by viewModel.goalsState.collectAsStateWithLifecycle()
+    val eventsState by viewModel.eventsState.collectAsStateWithLifecycle()
+
+    CalendarScreen(
+        lessons = (lessonsState as? DataLoadState.Success)?.data.orEmpty(),
+        homework = (homeworkState as? DataLoadState.Success)?.data.orEmpty(),
+        tasks = (tasksState as? DataLoadState.Success)?.data.orEmpty(),
+        goals = (goalsState as? DataLoadState.Success)?.data.orEmpty(),
+        events = (eventsState as? DataLoadState.Success)?.data.orEmpty(),
+        openAddEventSignal = openAddEventSignal,
+        onOpenAi = onOpenAi,
+        onSaveEvent = viewModel::saveEvent,
+        onDeleteEvent = viewModel::deleteEvent
+    )
+}
+
+@Composable
+private fun ProfileTabRoute(
+    viewModel: NeoLifeViewModel,
+    profile: UserProfile,
+    onOpenAi: () -> Unit,
+    onOpenModelSelector: () -> Unit,
+    onOpenMemoryScreen: () -> Unit,
+    onSignedOut: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val memoryFactsState by viewModel.memoryFactsState.collectAsStateWithLifecycle()
+    val memoryCount = (memoryFactsState as? DataLoadState.Success)?.data?.size ?: 0
+
+    ProfileScreen(
+        profile = profile,
+        userEmail = viewModel.userEmail,
+        memoryFactsCount = memoryCount,
+        onOpenAi = onOpenAi,
+        onOpenModelSelector = onOpenModelSelector,
+        onOpenMemoryScreen = onOpenMemoryScreen,
+        onUpdateProfile = { updated, msg -> viewModel.saveProfile(updated, msg) },
+        onExportJson = viewModel::buildBackupJson,
+        onImportJson = viewModel::importBackupJson,
+        onClearAiChat = viewModel::clearActiveAiChat,
+        onReopenOnboarding = viewModel::reopenOnboarding,
+        onSignOut = {
+            onSignedOut()
+            signOutUser(credentialManager, scope)
+        }
+    )
+}
+
+@Composable
+private fun NeoAiOverlayRoute(
+    viewModel: NeoLifeViewModel,
+    profile: UserProfile,
+    onOpenModelSelector: () -> Unit,
+    onOpenMemoryScreen: () -> Unit,
+    onClose: () -> Unit
+) {
+    val context = LocalContext.current
+    val conversations by viewModel.sortedConversations.collectAsStateWithLifecycle()
+    val activeConvId by viewModel.activeConversationId.collectAsStateWithLifecycle()
+    val messages by viewModel.activeConversationMessages.collectAsStateWithLifecycle()
+    val chatState by viewModel.aiChatState.collectAsStateWithLifecycle()
+    val studyMode by viewModel.activeStudyMode.collectAsStateWithLifecycle()
+    val linkedHw by viewModel.activeHomeworkForAgent.collectAsStateWithLifecycle()
+    val hwMode by viewModel.activeHomeworkAgentMode.collectAsStateWithLifecycle()
+    val attachedImages by viewModel.attachedImages.collectAsStateWithLifecycle()
+    val attachedDocs by viewModel.attachedDocuments.collectAsStateWithLifecycle()
+    val pendingProposals by viewModel.pendingMemoryProposals.collectAsStateWithLifecycle()
+    val pendingForget by viewModel.pendingForgetIntent.collectAsStateWithLifecycle()
+
+    NeoAiScreen(
+        profile = profile,
+        conversations = conversations,
+        activeConversationId = activeConvId,
+        messages = messages,
+        chatState = chatState,
+        studyMode = studyMode,
+        linkedHomework = linkedHw,
+        homeworkMode = hwMode,
+        attachedImages = attachedImages,
+        attachedDocuments = attachedDocs,
+        pendingMemoryProposals = pendingProposals,
+        pendingForgetIntent = pendingForget,
+        onSelectStudyMode = viewModel::selectStudyMode,
+        onSelectHomeworkMode = viewModel::setHomeworkAgentMode,
+        onMarkHomeworkDone = viewModel::markHomeworkCompleted,
+        onToggleDataConsent = { consent ->
+            viewModel.saveProfile(
+                profile.copy(aiDataConsent = consent),
+                feedback = if (consent) "Доступ NEO AI к данным включён" else "Доступ NEO AI к данным отключён"
+            )
+        },
+        onAttachImages = { uris -> viewModel.attachImages(context, uris) },
+        onAttachDocument = { uri -> viewModel.attachDocument(context, uri) },
+        onRemoveImage = viewModel::removeImageAttachment,
+        onRemoveDocument = viewModel::removeDocumentAttachment,
+        onSendMessage = { viewModel.sendAiMessage(it) },
+        onStopGeneration = viewModel::stopAiGeneration,
+        onRegenerateLast = viewModel::regenerateLastResponse,
+        onSwitchFallbackModel = viewModel::switchToAvailableFallbackModel,
+        onSaveAnswerToNotes = { title, content -> viewModel.saveAiAnswerToNotes(title, content, linkedHw) },
+        onSelectConversation = viewModel::selectAiConversation,
+        onNewConversation = { viewModel.startNewAiConversation() },
+        onDeleteConversation = viewModel::deleteAiConversation,
+        onApproveMemoryProposal = viewModel::approveMemoryProposal,
+        onDismissMemoryProposal = viewModel::dismissMemoryProposal,
+        onConfirmForgetMemories = viewModel::confirmForgetMemories,
+        onDismissForgetIntent = viewModel::dismissForgetIntent,
+        onOpenModelSelector = onOpenModelSelector,
+        onOpenMemoryScreen = onOpenMemoryScreen,
+        onShowToast = viewModel::showMessage,
+        onClose = onClose
+    )
+}
+
+@Composable
+private fun NeoMemoryOverlayRoute(
+    viewModel: NeoLifeViewModel,
+    profile: UserProfile,
+    onClose: () -> Unit
+) {
+    val factsState by viewModel.memoryFactsState.collectAsStateWithLifecycle()
+    val logsState by viewModel.memoryLogsState.collectAsStateWithLifecycle()
+    val pendingProposals by viewModel.pendingMemoryProposals.collectAsStateWithLifecycle()
+
+    NeoMemoryScreen(
+        memoryEnabled = profile.memoryEnabled,
+        facts = (factsState as? DataLoadState.Success)?.data.orEmpty(),
+        logs = (logsState as? DataLoadState.Success)?.data.orEmpty(),
+        pendingProposals = pendingProposals,
+        onToggleEnabled = { enabled ->
+            viewModel.saveProfile(
+                profile.copy(memoryEnabled = enabled),
+                feedback = if (enabled) "NEO Memory включена" else "NEO Memory отключена"
+            )
+        },
+        onApproveProposal = viewModel::approveMemoryProposal,
+        onDismissProposal = viewModel::dismissMemoryProposal,
+        onSaveFact = viewModel::saveMemoryFact,
+        onDeleteFact = viewModel::deleteMemoryFact,
+        onClearAll = viewModel::clearAllMemoryFacts,
+        onClose = onClose
+    )
 }

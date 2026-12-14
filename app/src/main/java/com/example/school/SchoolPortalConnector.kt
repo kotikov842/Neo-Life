@@ -1,50 +1,60 @@
 package com.example.school
 
-import com.example.data.GradeItem
-import com.example.data.HomeworkItem
-import com.example.data.Lesson
+import androidx.compose.runtime.Immutable
 
-enum class SchoolPortalType(val title: String, val subtitle: String) {
-    MY_SCHOOL(
-        title = "Моя школа",
-        subtitle = "ФГИС «Моя школа» — единый образовательный портал"
-    ),
-    MY_SCHOOL_DIARY(
+enum class SchoolPortalType(val title: String, val subtitle: String, val regionLabel: String) {
+    MOYA_SHKOLA_DIARY_MO(
         title = "Моя школа. Дневник",
-        subtitle = "Электронный дневник: расписание, ДЗ и оценки"
+        subtitle = "Московская область (Школьный портал МО)",
+        regionLabel = "Московская область"
+    ),
+    MOYA_SHKOLA_FEDERAL(
+        title = "ФГИС «Моя школа»",
+        subtitle = "Единый федеральный портал образования",
+        regionLabel = "РФ"
     )
 }
 
-sealed interface PortalConnectionStatus {
-    data class Disconnected(val reason: String) : PortalConnectionStatus
-    data object ReadyForOfficialApi : PortalConnectionStatus
-}
-
-data class PortalSyncPayload(
-    val lessons: List<Lesson> = emptyList(),
-    val homework: List<HomeworkItem> = emptyList(),
-    val grades: List<GradeItem> = emptyList()
+@Immutable
+data class PortalCapabilityReport(
+    val portal: SchoolPortalType,
+    val directApiAvailable: Boolean,
+    val statusBadgeRu: String,
+    val honestExplanationRu: String,
+    val supportedImportMethodsRu: List<String>
 )
 
-/**
- * Clean architectural adapter for future official integration with
- * "Моя школа" and "Моя школа. Дневник". Never simulates unauthorized connections.
- */
 interface SchoolPortalConnector {
-    fun getStatus(portal: SchoolPortalType): PortalConnectionStatus
-    suspend fun fetchSyncPayload(portal: SchoolPortalType): Result<PortalSyncPayload>
+    fun getReport(portal: SchoolPortalType): PortalCapabilityReport
 }
 
-class DisconnectedSchoolPortalConnector : SchoolPortalConnector {
-    override fun getStatus(portal: SchoolPortalType): PortalConnectionStatus =
-        PortalConnectionStatus.Disconnected(
-            reason = "Интеграция не подключена: официальный публичный API и разрешённый OAuth-шлюз для «${portal.title}» не активированы. Вы можете вести расписание, ДЗ и оценки вручную — архитектура готова к подключению официального коннектора."
-        )
-
-    override suspend fun fetchSyncPayload(portal: SchoolPortalType): Result<PortalSyncPayload> =
-        Result.failure(
-            UnsupportedOperationException(
-                "Сервис «${portal.title}» не подключён: требуется официальный авторизованный доступ API."
+/**
+ * Honest, Google Play compliant connector architecture for "Моя школа. Дневник".
+ * Never requests Госуслуги credentials, never scrapes private web sessions, and never uses NotificationListenerService.
+ */
+class HonestSchoolPortalConnector : SchoolPortalConnector {
+    override fun getReport(portal: SchoolPortalType): PortalCapabilityReport = when (portal) {
+        SchoolPortalType.MOYA_SHKOLA_DIARY_MO -> PortalCapabilityReport(
+            portal = portal,
+            directApiAvailable = false,
+            statusBadgeRu = "Официальный API закрыт",
+            honestExplanationRu = "«Моя школа. Дневник» (Московская область) использует авторизацию через ЕСИА (Госуслуги) и не предоставляет открытый публичный API для сторонних приложений. NEO LIFE не обходит защиту Госуслуг и не запрашивает ваш пароль.",
+            supportedImportMethodsRu = listOf(
+                "Распознавание скриншотов дневника через NEO AI Vision (1–3 фото → предпросмотр → сохранение)",
+                "Импорт файлов расписания и ДЗ в форматах JSON, CSV и ICS",
+                "Полная облачная синхронизация и офлайн-кэш внутри NEO LIFE"
             )
         )
+
+        SchoolPortalType.MOYA_SHKOLA_FEDERAL -> PortalCapabilityReport(
+            portal = portal,
+            directApiAvailable = false,
+            statusBadgeRu = "Требуется OAuth-партнёрство",
+            honestExplanationRu = "Прямой доступ к ФГИС «Моя школа» возможен только при официальном партнёрском подключении к ЕСИА. Архитектура NEO LIFE готова к подключению официального коннектора при появлении публичного API.",
+            supportedImportMethodsRu = listOf(
+                "Импорт расписания и домашних заданий через скриншоты или файлы JSON/CSV/ICS",
+                "Живые таймеры уроков, перемен и контрольных работ"
+            )
+        )
+    }
 }
